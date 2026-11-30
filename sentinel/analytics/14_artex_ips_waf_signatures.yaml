@@ -1,0 +1,80 @@
+id: 6a1e0c0d-a7e5-4b1e-9001-000000000014
+name: ARTEX - Signatures IPS/WAF d'outils ARTEX ou attaque multi-vecteurs (FortiGate, Cloudflare)
+description: |
+  Remplace la regle 10 (alertes Suricata) dans un espace sans Suricata : lit les signatures IPS du
+  FortiGate (FORTIGATE_CL ou CommonSecurityLog) et les regles WAF/securite de Cloudflare (Cloudflare_CL).
+  Alerte si une IP declenche une signature d'outil embarque par ARTEX (sqlmap, nmap, nuclei, ffuf,
+  hydra, dalfox, ou une signature personnalisee dont le nom contient "ARTEX", voir
+  rules/fortigate et rules/cloudflare), ou au moins 3 familles d'attaque distinctes en 1 h (SQLi, XSS,
+  LFI, RCE, scan) : c'est le profil d'un agent autonome qui enchaine les tests.
+severity: Medium
+status: Available
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+  - InitialAccess
+relevantTechniques:
+  - T1595
+  - T1190
+query: |
+  let outils = @"(?i)artex|sqlmap|nmap|nuclei|ffuf|hydra|dalfox|nikto|dirbuster|gobuster|wpscan|masscan|interactsh";
+  union isfuzzy=true
+    (datatable(TimeGenerated:datetime, SrcIp:string, DstIp:string, Signature:string, Action:string, LogSource:string)[]),
+    (ArtexFortiGate
+    | where isnotempty(AttackName)
+    | project TimeGenerated, SrcIp, DstIp, Signature = AttackName, Action, LogSource),
+    (union isfuzzy=true (datatable(TimeGenerated:datetime)[]), Cloudflare_CL, CloudflareV2_CL
+    | extend Signature = coalesce(tostring(column_ifexists("SecurityRuleDescription_s", "")),
+        tostring(column_ifexists("SecurityRuleDescription", "")), tostring(column_ifexists("WAFRuleMessage_s", "")),
+        tostring(column_ifexists("WAFRuleMessage", "")), tostring(column_ifexists("SecurityRuleID_s", "")),
+        tostring(column_ifexists("WAFRuleID_s", "")))
+    | extend Action = coalesce(tostring(column_ifexists("SecurityAction_s", "")), tostring(column_ifexists("SecurityAction", "")),
+        tostring(column_ifexists("WAFAction_s", "")), tostring(column_ifexists("WAFAction", "")))
+    | where isnotempty(Signature) and Action !in~ ("", "unknown", "allow", "skip")
+    | project TimeGenerated,
+        SrcIp = coalesce(tostring(column_ifexists("ClientIP_s", "")), tostring(column_ifexists("ClientIP", ""))),
+        DstIp = coalesce(tostring(column_ifexists("ClientRequestHost_s", "")), tostring(column_ifexists("ClientRequestHost", ""))),
+        Signature, Action, LogSource = "Cloudflare")
+  | where isnotempty(SrcIp)
+  | where SrcIp !in (ArtexAllowlist)
+  | extend Famille = case(
+      Signature matches regex outils, "outil",
+      Signature matches regex @"(?i)sql", "SQLi",
+      Signature matches regex @"(?i)xss|cross.?site", "XSS",
+      Signature matches regex @"(?i)travers|lfi|file.?inclusion|passwd", "LFI",
+      Signature matches regex @"(?i)command|rce|remote.?code|exec|shell", "RCE",
+      Signature matches regex @"(?i)scan|probe|recon|brute", "scan",
+      "autre")
+  | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Hits = count(),
+      Familles = make_set(Famille), Signatures = make_set(Signature, 20), Actions = make_set(Action, 5),
+      Targets = make_set(DstIp, 20), LogSources = make_set(LogSource, 5)
+      by SrcIp
+  | extend FamilyCount = array_length(set_difference(Familles, dynamic(["autre"])))
+  | where set_has_element(Familles, "outil") or FamilyCount >= 3
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIp
+customDetails:
+  Hits: Hits
+  FamilyCount: FamilyCount
+alertDetailsOverride:
+  alertDisplayNameFormat: "Signatures IPS/WAF d'attaque automatisee depuis {{SrcIp}}"
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 1d
+    matchingMethod: Selected
+    groupByEntities:
+      - IP
+eventGroupingSettings:
+  aggregationKind: AlertPerResult
+version: 1.0.0
+kind: Scheduled

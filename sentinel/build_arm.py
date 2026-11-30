@@ -38,6 +38,16 @@ def workspace_child(type_, name_expr):
     return f"[concat(parameters('workspace'), '/{type_}', {name_expr})]"
 
 
+def function_aliases():
+    return [p.stem for p in sorted((ROOT / "functions").glob("*.kql"))]
+
+
+def function_deps():
+    """Chaque regle, chasse ou classeur depend de toutes les fonctions du kit."""
+    return [f"[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), '{a}')]"
+            for a in function_aliases()]
+
+
 def function_resource(path):
     alias = path.stem
     return {
@@ -68,7 +78,7 @@ def hunting_resource(path):
         "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
         "apiVersion": "2020-08-01",
         "name": f"[concat(parameters('workspace'), '/{name}')]",
-        "dependsOn": ["[variables('fnWeb')]", "[variables('fnAllow')]"],
+        "dependsOn": function_deps(),
         "properties": {
             "category": "Hunting Queries",
             "displayName": title,
@@ -120,7 +130,7 @@ def rule_resource(path):
         "apiVersion": "2023-02-01",
         "name": workspace_child("Microsoft.SecurityInsights/", f"'{r['id']}'"),
         "kind": "Scheduled",
-        "dependsOn": ["[variables('fnWeb')]", "[variables('fnAllow')]"],
+        "dependsOn": function_deps(),
         "properties": props,
     }
 
@@ -133,7 +143,7 @@ def workbook_resource(path):
         "name": str(uuid.uuid5(NS, "artex-workbook")),
         "location": "[resourceGroup().location]",
         "kind": "shared",
-        "dependsOn": ["[variables('fnWeb')]", "[variables('fnAllow')]"],
+        "dependsOn": function_deps(),
         "properties": {
             "displayName": "ARTEX - Vue d'ensemble",
             "serializedData": json.dumps(json.loads(path.read_text(encoding="utf-8")), ensure_ascii=False),
@@ -175,10 +185,6 @@ def build():
                 "defaultValue": True,
                 "metadata": {"description": "Deployer le classeur 'ARTEX - Vue d'ensemble'."},
             },
-        },
-        "variables": {
-            "fnWeb": "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]",
-            "fnAllow": "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
         },
         "resources": resources,
     }

@@ -1,0 +1,22 @@
+// Titre : ARTEX - Balayage de ports vu par le FortiGate (phase nmap)
+// Tactique : Reconnaissance (T1595, T1046)
+// ARTEX lance nmap (profils quiet/balanced/aggressive = -T2/-T3/-T4). Cherche, par tranche de 10 min,
+// une source qui touche beaucoup de ports ou d'hotes distincts, majoritairement refuses. Fonctionne
+// avec FORTIGATE_CL et le FortiGate en CEF. Une source interne en tete de liste = instance ARTEX
+// (ou scanner) dans votre reseau : croiser avec la regle 08.
+let periode = 1d;
+let seuilPorts = 50;
+let seuilHotes = 50;
+ArtexFortiGate
+| where TimeGenerated > ago(periode)
+| where isnotempty(SrcIp) and isnotempty(DstIp)
+| where SrcIp !in (ArtexAllowlist)
+| summarize Sessions = count(), Denied = countif(Action in~ ("deny", "blocked", "block", "drop", "dropped")),
+    Ports = dcount(DstPort), Hosts = dcount(DstIp), SamplePorts = make_set(DstPort, 30)
+    by SrcIp, Window = bin(TimeGenerated, 10m)
+| where Ports >= seuilPorts or Hosts >= seuilHotes
+| summarize FirstSeen = min(Window), LastSeen = max(Window) + 10m, Windows = count(), MaxPorts = max(Ports),
+    MaxHosts = max(Hosts), Sessions = sum(Sessions), Denied = sum(Denied), SamplePorts = take_any(SamplePorts)
+    by SrcIp
+| extend Internal = coalesce(ipv4_is_private(SrcIp), false), DeniedRatio = round(todouble(Denied) / Sessions, 2)
+| order by Internal desc, MaxPorts desc

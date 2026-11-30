@@ -1,0 +1,59 @@
+// ArtexFortiGate : vue unifiee des journaux FortiGate, qu'ils arrivent dans la table personnalisee
+// FORTIGATE_CL ou en CEF dans CommonSecurityLog (DeviceVendor "Fortinet").
+// Colonnes produites : TimeGenerated, SrcIp, DstIp, DstPort, Action, LogType, SubType, AttackName,
+//                      Url, Host, UserAgent, Device, LogSource
+//
+// FORTIGATE_CL est une table personnalisee : son schema depend de la facon dont elle est alimentee.
+// La branche ci-dessous essaie les noms de colonnes courants (srcip, srcip_s, SrcIp, SourceIP...) puis,
+// a defaut, extrait les champs "cle=valeur" du message brut FortiOS. Verifiez avec :
+//     FORTIGATE_CL | getschema
+//     FORTIGATE_CL | take 20
+// et ajoutez le nom reel d'une colonne dans le coalesce() correspondant si un champ reste vide.
+union isfuzzy=true
+    (datatable(TimeGenerated:datetime, SrcIp:string, DstIp:string, DstPort:int, Action:string, LogType:string,
+               SubType:string, AttackName:string, Url:string, Host:string, UserAgent:string, Device:string,
+               LogSource:string)[]),
+    (FORTIGATE_CL
+    | extend _raw = tostring(coalesce(tostring(column_ifexists("RawData", "")), tostring(column_ifexists("Message", "")),
+        tostring(column_ifexists("SyslogMessage", "")), tostring(column_ifexists("message_s", "")),
+        tostring(column_ifexists("Message_s", ""))))
+    | project TimeGenerated,
+        SrcIp = coalesce(tostring(column_ifexists("srcip_s", "")), tostring(column_ifexists("srcip", "")),
+            tostring(column_ifexists("SrcIp", "")), tostring(column_ifexists("SourceIP", "")),
+            extract(@"\bsrcip=""?([0-9a-fA-F:.]+)", 1, _raw)),
+        DstIp = coalesce(tostring(column_ifexists("dstip_s", "")), tostring(column_ifexists("dstip", "")),
+            tostring(column_ifexists("DstIp", "")), tostring(column_ifexists("DestinationIP", "")),
+            extract(@"\bdstip=""?([0-9a-fA-F:.]+)", 1, _raw)),
+        DstPort = toint(coalesce(tostring(column_ifexists("dstport_d", "")), tostring(column_ifexists("dstport_s", "")),
+            tostring(column_ifexists("dstport", "")), tostring(column_ifexists("DestinationPort", "")),
+            extract(@"\bdstport=""?(\d+)", 1, _raw))),
+        Action = coalesce(tostring(column_ifexists("action_s", "")), tostring(column_ifexists("action", "")),
+            tostring(column_ifexists("DeviceAction", "")), extract(@"\baction=""?([^\s""]+)", 1, _raw)),
+        LogType = coalesce(tostring(column_ifexists("type_s", "")), tostring(column_ifexists("type", "")),
+            extract(@"\btype=""?([^\s""]+)", 1, _raw)),
+        SubType = coalesce(tostring(column_ifexists("subtype_s", "")), tostring(column_ifexists("subtype", "")),
+            extract(@"\bsubtype=""?([^\s""]+)", 1, _raw)),
+        AttackName = coalesce(tostring(column_ifexists("attack_s", "")), tostring(column_ifexists("attack", "")),
+            extract(@"\battack=""([^""]+)""", 1, _raw), extract(@"\battack=([^\s""]+)", 1, _raw)),
+        Url = coalesce(tostring(column_ifexists("url_s", "")), tostring(column_ifexists("url", "")),
+            extract(@"\burl=""([^""]*)""", 1, _raw)),
+        Host = coalesce(tostring(column_ifexists("hostname_s", "")), tostring(column_ifexists("hostname", "")),
+            extract(@"\bhostname=""?([^\s""]+)", 1, _raw)),
+        UserAgent = coalesce(tostring(column_ifexists("agent_s", "")), tostring(column_ifexists("agent", "")),
+            extract(@"\bagent=""([^""]*)""", 1, _raw)),
+        Device = coalesce(tostring(column_ifexists("devname_s", "")), tostring(column_ifexists("devname", "")),
+            extract(@"\bdevname=""?([^\s""]+)", 1, _raw)),
+        LogSource = "FORTIGATE_CL"),
+    // FortiGate en CEF : les champs FortiOS non mappes arrivent dans AdditionalExtensions (FTNTFGT<champ>=...)
+    (CommonSecurityLog
+    | where DeviceVendor == "Fortinet"
+    | project TimeGenerated, SrcIp = SourceIP, DstIp = DestinationIP, DstPort = DestinationPort,
+        Action = DeviceAction,
+        LogType = extract(@"(?:^|;)FTNTFGTtype=([^;]+)", 1, AdditionalExtensions),
+        SubType = extract(@"(?:^|;)FTNTFGTsubtype=([^;]+)", 1, AdditionalExtensions),
+        AttackName = extract(@"(?:^|;)FTNTFGTattack=([^;]+)", 1, AdditionalExtensions),
+        Url = RequestURL,
+        Host = coalesce(DestinationHostName, extract(@"(?:^|;)FTNTFGThostname=([^;]+)", 1, AdditionalExtensions)),
+        UserAgent = coalesce(RequestClientApplication, extract(@"(?:^|;)FTNTFGTagent=([^;]+)", 1, AdditionalExtensions)),
+        Device = DeviceName,
+        LogSource = "CEF:Fortinet")

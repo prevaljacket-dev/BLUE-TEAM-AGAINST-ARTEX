@@ -1,15 +1,15 @@
 # Kit ARTEX pour Microsoft Sentinel
 
-Ce dossier adapte le kit blue team ARTEX à **Microsoft Sentinel** : 11 règles d'analyse KQL, 4 requêtes
+Ce dossier adapte le kit blue team ARTEX à **Microsoft Sentinel** : 17 règles d'analyse KQL, 6 requêtes
 de chasse, un classeur (workbook) et un modèle ARM qui déploie tout en une fois.
 
 ## Ce qui est déployé
 
 | Élément | Nombre | Où le voir dans Sentinel |
 |---|---|---|
-| Fonctions KQL `ArtexWebRequests` et `ArtexAllowlist` | 2 | Logs > Fonctions > ARTEX Blue Team |
-| Règles d'analyse planifiées (créent des incidents) | 11 | Configuration > Analytique |
-| Requêtes de chasse | 4 | Gestion des menaces > Chasse |
+| Fonctions KQL `ArtexWebRequests`, `ArtexFortiGate`, `ArtexCloudflareRanges`, `ArtexAllowlist` | 4 | Logs > Fonctions > ARTEX Blue Team |
+| Règles d'analyse planifiées (créent des incidents) | 17 | Configuration > Analytique |
+| Requêtes de chasse | 6 | Gestion des menaces > Chasse |
 | Classeur « ARTEX - Vue d'ensemble » | 1 | Gestion des menaces > Classeurs > Mes classeurs |
 
 ### Les règles
@@ -27,6 +27,15 @@ de chasse, un classeur (workbook) et un modèle ARM qui déploie tout en une foi
 | 09 | Callback OAST (`*.oast.*`, `*.interact.sh`) depuis un serveur | Élevée | 1 h | SID 9100030-31 |
 | 10 | Alertes Suricata du kit remontées dans Sentinel | Moyenne | 1 h | `rules/suricata/artex.rules` |
 | 11 | `artex-update-check` : instance ARTEX dans votre réseau | Moyenne | 1 h | SID 9100002 |
+| 12 | Commande système lancée par un processus web (RCE / php2shell abouti) | Élevée | 15 min | YARA session, Sigma php2shell |
+| 13 | Script déposé dans une racine web par le serveur web (webshell) | Moyenne | 1 h | YARA `ARTEX_PHP_Webshell_Generic` |
+| 14 | Signatures IPS FortiGate / WAF Cloudflare d'outils ARTEX ou attaque multi-vecteurs | Moyenne | 1 h | remplace la règle 10 sans Suricata |
+| 15 | Accès direct à un serveur d'origine sans passer par Cloudflare | Moyenne | 1 h | nouveau (watchlist `ArtexOrigines`) |
+| 16 | IP d'attaque web qui tente ensuite de s'authentifier | Élevée | 1 h sur 1 j | nouveau (hydra, ncrack) |
+| 17 | Exécution à distance façon impacket | Élevée | 1 h | nouveau (impacket) |
+
+**Quelle règle marche avec quelles tables ?** La revue faite sur un espace réel (Cloudflare, FortiGate,
+MDE, pas de logs IIS ni de Suricata) est dans [`COUVERTURE-TABLES.md`](COUVERTURE-TABLES.md).
 
 Les règles YARA restent à lancer sur les serveurs (voir le playbook) : Sentinel ne lit pas le contenu
 des fichiers.
@@ -44,6 +53,10 @@ est simplement ignorée** : rien à modifier si vous n'avez que IIS, ou que l'Ap
 | Azure Front Door | `AzureDiagnostics` (FrontDoorAccessLog) | règles web |
 | Pare-feu, WAF ou proxy en CEF (Fortinet, Palo Alto, F5, Imperva, Barracuda, Zscaler…) | `CommonSecurityLog` | règles web, 10, 11 |
 | Nginx / Apache envoyés en Syslog (format `combined`) | `Syslog` | règles web |
+| Cloudflare (Logpush HTTP requests) | `Cloudflare_CL`, `CloudflareV2_CL` | règles web, 14 |
+| FortiGate en table personnalisée | `FORTIGATE_CL` (fonction `ArtexFortiGate`) | règles web, 14, 15, chasse |
+| Entra ID, AD, Defender for Identity | `SigninLogs`, `AADNonInteractiveUserSignInLogs`, `SecurityEvent`, `IdentityLogonEvents` | 16 |
+| Defender for Endpoint (fichiers, connexions) | `DeviceFileEvents`, `DeviceLogonEvents` | 13, 16 |
 | Microsoft Defender for Endpoint | `DeviceProcessEvents`, `DeviceNetworkEvents` | 08, 09, chasse |
 | Événements Windows 4688 | `SecurityEvent` | 08 |
 | DNS Windows / ASIM | `DnsEvents`, `ASimDnsActivityLogs` | 09 |
@@ -51,7 +64,7 @@ est simplement ignorée** : rien à modifier si vous n'avez que IIS, ou que l'Ap
 
 Vos logs nginx arrivent dans une **table personnalisée** (par exemple `nginx_CL` via une règle de
 collecte) ? Ajoutez une branche dans `functions/ArtexWebRequests.kql` qui produit les mêmes colonnes
-(`TimeGenerated, SrcIp, Method, Host, UrlPath, UrlQuery, UserAgent, Status, Computer, LogSource`),
+(`TimeGenerated, SrcIp, Method, Host, UrlPath, UrlQuery, UserAgent, Status, DstIp, Computer, LogSource`),
 puis redéployez. Aucune règle n'est à toucher.
 
 ## Déployer

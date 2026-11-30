@@ -20,6 +20,7 @@ relevantTechniques:
   - T1059
 query: |
   ArtexWebRequests
+  | where Direction != "sortant"
   | where Target contains "sess_"
   | where Target matches regex @"(?i)sess_[a-z0-9,-]{6,}"
   | where Target matches regex @"(?i)(\.\./|%2e%2e|/tmp/|/var/lib/php)"

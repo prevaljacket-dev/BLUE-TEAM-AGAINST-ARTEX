@@ -21,6 +21,7 @@ query: |
   let seuilRequetes = 500;
   let seuil404 = 100;
   ArtexWebRequests
+  | where Direction != "sortant"
   | where SrcIp !in (ArtexAllowlist)
   | summarize Requests = count(), NotFound = countif(Status == 404), DistinctPaths = dcount(UrlPath),
       UserAgents = make_set(UserAgent, 5), Hosts = make_set(Host, 10)

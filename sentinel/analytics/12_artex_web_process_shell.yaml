@@ -1,0 +1,72 @@
+id: 6a1e0c0d-a7e5-4b1e-9001-000000000012
+name: ARTEX - Commande systeme lancee par un processus web (RCE / php2shell abouti)
+description: |
+  Un processus de serveur web (php-fpm, php-cgi, apache2, httpd, nginx, w3wp) lance un shell ou un
+  outil de reconnaissance (sh, bash, cmd, powershell, whoami, id, curl, wget...). C'est la trace cote
+  serveur d'une execution de code reussie : etape finale de la chaine php2shell d'ARTEX (LFI ->
+  inclusion de sess_*), ou d'un webshell. Complete les regles 03/04 qui ne voient que la requete.
+  Sources : Defender for Endpoint (DeviceProcessEvents, Windows et Linux), evenements 4688
+  (SecurityEvent). Faux positifs : applications qui appellent legitimement un binaire (sendmail,
+  convert, git) ; les ajouter a la liste "exclusions".
+severity: High
+status: Available
+requiredDataConnectors: []
+queryFrequency: 15m
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Execution
+  - Persistence
+relevantTechniques:
+  - T1059
+  - T1505
+query: |
+  let webProc = @"(?i)^(w3wp\.exe|php-cgi(\.exe)?|php[\d.]*(\.exe)?|php-fpm[\d.]*|httpd(\.exe)?|apache2?|nginx(\.exe)?|lighttpd|tomcat\d*(\.exe)?)$";
+  let shells = dynamic(["cmd.exe", "powershell.exe", "pwsh.exe", "sh", "bash", "dash", "zsh", "ash",
+      "whoami", "whoami.exe", "id", "uname", "hostname", "curl", "wget", "nc", "ncat", "netcat",
+      "python", "python3", "perl", "certutil.exe", "bitsadmin.exe", "mshta.exe", "rundll32.exe",
+      "net.exe", "net1.exe", "nltest.exe", "systeminfo.exe"]);
+  // Sous-chaines de lignes de commande legitimes a ignorer (ex. "sendmail -t", "/usr/bin/convert")
+  let exclusions = dynamic(["__exclusion_a_definir__"]);
+  union isfuzzy=true
+    (datatable(TimeGenerated:datetime, HostName:string, AccountName:string, ParentProcess:string,
+               Process:string, CommandLine:string, LogSource:string)[]),
+    (DeviceProcessEvents
+    | where InitiatingProcessFileName matches regex webProc
+    | where FileName in~ (shells)
+    | project TimeGenerated, HostName = DeviceName, AccountName, ParentProcess = InitiatingProcessFileName,
+        Process = FileName, CommandLine = ProcessCommandLine, LogSource = "MDE"),
+    (SecurityEvent
+    | where EventID == 4688
+    | where ParentProcessName has_any ("w3wp.exe", "php-cgi.exe", "php.exe", "httpd.exe", "nginx.exe")
+    | extend Process = extract(@"([^\\/]+)$", 1, NewProcessName)
+    | where Process in~ (shells)
+    | project TimeGenerated, HostName = Computer, AccountName = SubjectUserName, ParentProcess = ParentProcessName,
+        Process, CommandLine, LogSource = "SecurityEvent 4688")
+  | where not(CommandLine has_any (exclusions))
+  | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Executions = count(),
+      Processes = make_set(Process, 10), CommandLines = make_set(CommandLine, 10), Accounts = make_set(AccountName, 5)
+      by HostName, ParentProcess, LogSource
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: HostName
+customDetails:
+  Executions: Executions
+alertDetailsOverride:
+  alertDisplayNameFormat: "Commande systeme lancee par {{ParentProcess}} sur {{HostName}}"
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 1d
+    matchingMethod: Selected
+    groupByEntities:
+      - Host
+eventGroupingSettings:
+  aggregationKind: AlertPerResult
+version: 1.0.0
+kind: Scheduled

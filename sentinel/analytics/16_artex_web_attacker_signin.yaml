@@ -1,0 +1,79 @@
+id: 6a1e0c0d-a7e5-4b1e-9001-000000000016
+name: ARTEX - IP d'attaque web qui tente ensuite de s'authentifier (Entra ID, AD, MDE)
+description: |
+  ARTEX embarque hydra, ncrack et impacket : apres la phase web, il teste des identifiants. Cette regle
+  prend les IP qui ont envoye des outils ou des charges ARTEX dans les 24 dernieres heures
+  (ArtexWebRequests) et cherche leurs tentatives de connexion dans SigninLogs,
+  AADNonInteractiveUserSignInLogs, SecurityEvent (4624/4625), IdentityLogonEvents et DeviceLogonEvents.
+  Une connexion REUSSIE depuis une telle IP est a traiter comme une compromission de compte.
+severity: High
+status: Available
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1d
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - CredentialAccess
+  - InitialAccess
+relevantTechniques:
+  - T1110
+  - T1078
+query: |
+  let suspects = ArtexWebRequests
+    | where Direction != "sortant"
+    | where UserAgent matches regex @"(?i)ARTEX-Assessment/|sqlmap/|Fuzz Faster U Fool|Nmap Scripting Engine|\(Hydra\)|nuclei|dalfox"
+        or Target matches regex @"(?i)(\.\./){3,}|/etc/passwd|php://(filter|input)|sess_[a-z0-9,-]{6,}|union(\s|\+)+(all(\s|\+)+)?select|sleep\(\s*\d+\s*\)"
+    | where SrcIp !in (ArtexAllowlist)
+    | distinct SrcIp;
+  union isfuzzy=true
+    (datatable(TimeGenerated:datetime, SrcIp:string, Account:string, Success:bool, Target:string, LogSource:string)[]),
+    (SigninLogs
+    | where IPAddress in (suspects)
+    | project TimeGenerated, SrcIp = IPAddress, Account = UserPrincipalName, Success = ResultType == "0",
+        Target = AppDisplayName, LogSource = "SigninLogs"),
+    (AADNonInteractiveUserSignInLogs
+    | where IPAddress in (suspects)
+    | project TimeGenerated, SrcIp = IPAddress, Account = UserPrincipalName, Success = ResultType == "0",
+        Target = AppDisplayName, LogSource = "AADNonInteractive"),
+    (SecurityEvent
+    | where EventID in (4624, 4625)
+    | where IpAddress in (suspects)
+    | project TimeGenerated, SrcIp = IpAddress, Account = TargetUserName, Success = EventID == 4624,
+        Target = Computer, LogSource = "SecurityEvent"),
+    (IdentityLogonEvents
+    | where IPAddress in (suspects)
+    | project TimeGenerated, SrcIp = IPAddress, Account = AccountUpn, Success = ActionType == "LogonSuccess",
+        Target = DestinationDeviceName, LogSource = "MDI"),
+    (DeviceLogonEvents
+    | where RemoteIP in (suspects)
+    | project TimeGenerated, SrcIp = RemoteIP, Account = AccountName, Success = ActionType == "LogonSuccess",
+        Target = DeviceName, LogSource = "MDE")
+  | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Attempts = count(),
+      Failures = countif(not(Success)), Successes = countif(Success), Accounts = make_set(Account, 20),
+      Targets = make_set(Target, 10), LogSources = make_set(LogSource, 5)
+      by SrcIp
+  | extend Verdict = iff(Successes > 0, "Connexion REUSSIE depuis une IP d'attaque web", "Tentatives d'authentification")
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIp
+customDetails:
+  Failures: Failures
+  Successes: Successes
+alertDetailsOverride:
+  alertDisplayNameFormat: "{{Verdict}} : {{SrcIp}}"
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 1d
+    matchingMethod: Selected
+    groupByEntities:
+      - IP
+eventGroupingSettings:
+  aggregationKind: AlertPerResult
+version: 1.0.0
+kind: Scheduled

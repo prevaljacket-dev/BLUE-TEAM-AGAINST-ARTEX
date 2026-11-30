@@ -33,10 +33,6 @@
       }
     }
   },
-  "variables": {
-    "fnWeb": "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]",
-    "fnAllow": "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]"
-  },
   "resources": [
     {
       "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
@@ -53,12 +49,36 @@
     {
       "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
       "apiVersion": "2020-08-01",
+      "name": "[concat(parameters('workspace'), '/ArtexCloudflareRanges')]",
+      "properties": {
+        "category": "ARTEX Blue Team",
+        "displayName": "ArtexCloudflareRanges",
+        "functionAlias": "ArtexCloudflareRanges",
+        "query": "// ArtexCloudflareRanges : plages d'adresses de Cloudflare (bord du reseau Cloudflare).\n// Sert a deux choses :\n//   1. ArtexWebRequests ignore les requetes vues par le pare-feu dont la source est Cloudflare\n//      (elles sont deja dans Cloudflare_CL avec la vraie IP du client) ;\n//   2. la regle 15 repere le trafic web qui atteint vos serveurs d'origine SANS passer par Cloudflare.\n// Source : https://www.cloudflare.com/ips/ (liste stable, a verifier deux fois par an).\ndatatable(Cidr:string)[\n    \"173.245.48.0/20\", \"103.21.244.0/22\", \"103.22.200.0/22\", \"103.31.4.0/22\", \"141.101.64.0/18\",\n    \"108.162.192.0/18\", \"190.93.240.0/20\", \"188.114.96.0/20\", \"197.234.240.0/22\", \"198.41.128.0/17\",\n    \"162.158.0.0/15\", \"104.16.0.0/13\", \"104.24.0.0/14\", \"172.64.0.0/13\", \"131.0.72.0/22\",\n    \"2400:cb00::/32\", \"2606:4700::/32\", \"2803:f800::/32\", \"2405:b500::/32\", \"2405:8100::/32\",\n    \"2a06:98c0::/29\", \"2c0f:f248::/32\"\n]\n",
+        "version": 2
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
+      "apiVersion": "2020-08-01",
+      "name": "[concat(parameters('workspace'), '/ArtexFortiGate')]",
+      "properties": {
+        "category": "ARTEX Blue Team",
+        "displayName": "ArtexFortiGate",
+        "functionAlias": "ArtexFortiGate",
+        "query": "// ArtexFortiGate : vue unifiee des journaux FortiGate, qu'ils arrivent dans la table personnalisee\n// FORTIGATE_CL ou en CEF dans CommonSecurityLog (DeviceVendor \"Fortinet\").\n// Colonnes produites : TimeGenerated, SrcIp, DstIp, DstPort, Action, LogType, SubType, AttackName,\n//                      Url, Host, UserAgent, Device, LogSource\n//\n// FORTIGATE_CL est une table personnalisee : son schema depend de la facon dont elle est alimentee.\n// La branche ci-dessous essaie les noms de colonnes courants (srcip, srcip_s, SrcIp, SourceIP...) puis,\n// a defaut, extrait les champs \"cle=valeur\" du message brut FortiOS. Verifiez avec :\n//     FORTIGATE_CL | getschema\n//     FORTIGATE_CL | take 20\n// et ajoutez le nom reel d'une colonne dans le coalesce() correspondant si un champ reste vide.\nunion isfuzzy=true\n    (datatable(TimeGenerated:datetime, SrcIp:string, DstIp:string, DstPort:int, Action:string, LogType:string,\n               SubType:string, AttackName:string, Url:string, Host:string, UserAgent:string, Device:string,\n               LogSource:string)[]),\n    (FORTIGATE_CL\n    | extend _raw = tostring(coalesce(tostring(column_ifexists(\"RawData\", \"\")), tostring(column_ifexists(\"Message\", \"\")),\n        tostring(column_ifexists(\"SyslogMessage\", \"\")), tostring(column_ifexists(\"message_s\", \"\")),\n        tostring(column_ifexists(\"Message_s\", \"\"))))\n    | project TimeGenerated,\n        SrcIp = coalesce(tostring(column_ifexists(\"srcip_s\", \"\")), tostring(column_ifexists(\"srcip\", \"\")),\n            tostring(column_ifexists(\"SrcIp\", \"\")), tostring(column_ifexists(\"SourceIP\", \"\")),\n            extract(@\"\\bsrcip=\"\"?([0-9a-fA-F:.]+)\", 1, _raw)),\n        DstIp = coalesce(tostring(column_ifexists(\"dstip_s\", \"\")), tostring(column_ifexists(\"dstip\", \"\")),\n            tostring(column_ifexists(\"DstIp\", \"\")), tostring(column_ifexists(\"DestinationIP\", \"\")),\n            extract(@\"\\bdstip=\"\"?([0-9a-fA-F:.]+)\", 1, _raw)),\n        DstPort = toint(coalesce(tostring(column_ifexists(\"dstport_d\", \"\")), tostring(column_ifexists(\"dstport_s\", \"\")),\n            tostring(column_ifexists(\"dstport\", \"\")), tostring(column_ifexists(\"DestinationPort\", \"\")),\n            extract(@\"\\bdstport=\"\"?(\\d+)\", 1, _raw))),\n        Action = coalesce(tostring(column_ifexists(\"action_s\", \"\")), tostring(column_ifexists(\"action\", \"\")),\n            tostring(column_ifexists(\"DeviceAction\", \"\")), extract(@\"\\baction=\"\"?([^\\s\"\"]+)\", 1, _raw)),\n        LogType = coalesce(tostring(column_ifexists(\"type_s\", \"\")), tostring(column_ifexists(\"type\", \"\")),\n            extract(@\"\\btype=\"\"?([^\\s\"\"]+)\", 1, _raw)),\n        SubType = coalesce(tostring(column_ifexists(\"subtype_s\", \"\")), tostring(column_ifexists(\"subtype\", \"\")),\n            extract(@\"\\bsubtype=\"\"?([^\\s\"\"]+)\", 1, _raw)),\n        AttackName = coalesce(tostring(column_ifexists(\"attack_s\", \"\")), tostring(column_ifexists(\"attack\", \"\")),\n            extract(@\"\\battack=\"\"([^\"\"]+)\"\"\", 1, _raw), extract(@\"\\battack=([^\\s\"\"]+)\", 1, _raw)),\n        Url = coalesce(tostring(column_ifexists(\"url_s\", \"\")), tostring(column_ifexists(\"url\", \"\")),\n            extract(@\"\\burl=\"\"([^\"\"]*)\"\"\", 1, _raw)),\n        Host = coalesce(tostring(column_ifexists(\"hostname_s\", \"\")), tostring(column_ifexists(\"hostname\", \"\")),\n            extract(@\"\\bhostname=\"\"?([^\\s\"\"]+)\", 1, _raw)),\n        UserAgent = coalesce(tostring(column_ifexists(\"agent_s\", \"\")), tostring(column_ifexists(\"agent\", \"\")),\n            extract(@\"\\bagent=\"\"([^\"\"]*)\"\"\", 1, _raw)),\n        Device = coalesce(tostring(column_ifexists(\"devname_s\", \"\")), tostring(column_ifexists(\"devname\", \"\")),\n            extract(@\"\\bdevname=\"\"?([^\\s\"\"]+)\", 1, _raw)),\n        LogSource = \"FORTIGATE_CL\"),\n    // FortiGate en CEF : les champs FortiOS non mappes arrivent dans AdditionalExtensions (FTNTFGT<champ>=...)\n    (CommonSecurityLog\n    | where DeviceVendor == \"Fortinet\"\n    | project TimeGenerated, SrcIp = SourceIP, DstIp = DestinationIP, DstPort = DestinationPort,\n        Action = DeviceAction,\n        LogType = extract(@\"(?:^|;)FTNTFGTtype=([^;]+)\", 1, AdditionalExtensions),\n        SubType = extract(@\"(?:^|;)FTNTFGTsubtype=([^;]+)\", 1, AdditionalExtensions),\n        AttackName = extract(@\"(?:^|;)FTNTFGTattack=([^;]+)\", 1, AdditionalExtensions),\n        Url = RequestURL,\n        Host = coalesce(DestinationHostName, extract(@\"(?:^|;)FTNTFGThostname=([^;]+)\", 1, AdditionalExtensions)),\n        UserAgent = coalesce(RequestClientApplication, extract(@\"(?:^|;)FTNTFGTagent=([^;]+)\", 1, AdditionalExtensions)),\n        Device = DeviceName,\n        LogSource = \"CEF:Fortinet\")\n",
+        "version": 2
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
+      "apiVersion": "2020-08-01",
       "name": "[concat(parameters('workspace'), '/ArtexWebRequests')]",
       "properties": {
         "category": "ARTEX Blue Team",
         "displayName": "ArtexWebRequests",
         "functionAlias": "ArtexWebRequests",
-        "query": "// ArtexWebRequests : vue unifiee des requetes HTTP, quelle que soit la source de logs.\n// Utilisee par toutes les regles ARTEX. A enregistrer comme fonction (alias ArtexWebRequests).\n// Chaque source absente de votre espace de travail est ignoree (union isfuzzy=true).\n// Pour ajouter une source (table personnalisee nginx_CL, etc.), ajoutez une branche qui produit\n// les memes colonnes que la datatable ci-dessous.\nunion isfuzzy=true\n    // Schema de reference : garantit que la fonction marche meme sans aucune source.\n    (datatable(TimeGenerated:datetime, SrcIp:string, Method:string, Host:string, UrlPath:string,\n               UrlQuery:string, UserAgent:string, Status:int, Computer:string, LogSource:string)[]),\n    // IIS (agent AMA / MMA)\n    (W3CIISLog\n    | project TimeGenerated,\n        SrcIp = cIP,\n        Method = csMethod,\n        Host = tostring(column_ifexists(\"csHost\", \"\")),\n        UrlPath = csUriStem,\n        UrlQuery = iff(csUriQuery == \"-\", \"\", csUriQuery),\n        UserAgent = replace_string(csUserAgent, \"+\", \" \"),\n        Status = toint(scStatus),\n        Computer,\n        LogSource = \"IIS\"),\n    // Application Gateway / WAF v2 (mode AzureDiagnostics)\n    (AzureDiagnostics\n    | where Category == \"ApplicationGatewayAccessLog\"\n    | extend _uri = tostring(column_ifexists(\"requestUri_s\", \"\"))\n    | project TimeGenerated,\n        SrcIp = tostring(column_ifexists(\"clientIP_s\", \"\")),\n        Method = tostring(column_ifexists(\"httpMethod_s\", \"\")),\n        Host = tostring(column_ifexists(\"host_s\", \"\")),\n        UrlPath = tostring(split(_uri, \"?\")[0]),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, _uri),\n        UserAgent = tostring(column_ifexists(\"userAgent_s\", \"\")),\n        Status = toint(column_ifexists(\"httpStatus_d\", real(null))),\n        Computer = Resource,\n        LogSource = \"AppGateway\"),\n    // Application Gateway (tables specifiques a la ressource)\n    (AGWAccessLogs\n    | project TimeGenerated,\n        SrcIp = ClientIp,\n        Method = HttpMethod,\n        Host,\n        UrlPath = tostring(split(RequestUri, \"?\")[0]),\n        UrlQuery = coalesce(RequestQuery, extract(@\"\\?(.*)$\", 1, RequestUri)),\n        UserAgent,\n        Status = toint(HttpStatus),\n        Computer = _ResourceId,\n        LogSource = \"AppGateway\"),\n    // Azure Front Door (classique / Standard / Premium, mode AzureDiagnostics)\n    (AzureDiagnostics\n    | where Category in (\"FrontDoorAccessLog\", \"FrontdoorAccessLog\")\n    | extend _uri = tostring(column_ifexists(\"requestUri_s\", \"\"))\n    | project TimeGenerated,\n        SrcIp = tostring(column_ifexists(\"clientIp_s\", \"\")),\n        Method = tostring(column_ifexists(\"httpMethod_s\", \"\")),\n        Host = extract(@\"^https?://([^/:]+)\", 1, _uri),\n        UrlPath = extract(@\"^(?:https?://[^/]+)?([^?]*)\", 1, _uri),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, _uri),\n        UserAgent = tostring(column_ifexists(\"userAgent_s\", \"\")),\n        Status = toint(column_ifexists(\"httpStatusCode_s\", \"\")),\n        Computer = Resource,\n        LogSource = \"FrontDoor\"),\n    // Pare-feu / WAF / proxy tiers en CEF (Fortinet, Palo Alto, F5, Imperva, Barracuda, Zscaler...)\n    (CommonSecurityLog\n    | where isnotempty(RequestURL)\n    | project TimeGenerated,\n        SrcIp = SourceIP,\n        Method = RequestMethod,\n        Host = coalesce(DestinationHostName, extract(@\"^https?://([^/:]+)\", 1, RequestURL)),\n        UrlPath = extract(@\"^(?:https?://[^/]+)?([^?]*)\", 1, RequestURL),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, RequestURL),\n        UserAgent = RequestClientApplication,\n        Status = toint(extract(@\"(?i)(?:^|;)\\s*(?:status|httpStatus|responseCode)=(\\d{3})\", 1, AdditionalExtensions)),\n        Computer,\n        LogSource = strcat(\"CEF:\", DeviceVendor, \" \", DeviceProduct)),\n    // Nginx / Apache envoyes en Syslog (format \"combined\")\n    (Syslog\n    | where ProcessName in~ (\"nginx\", \"httpd\", \"apache\", \"apache2\", \"apache-access\", \"nginx-access\")\n    | extend _m = extract_all(@\"^(\\S+) \\S+ \\S+ \\[[^\\]]+\\] \"\"(\\S+) (\\S+)[^\"\"]*\"\" (\\d{3}) \\S+ \"\"[^\"\"]*\"\" \"\"([^\"\"]*)\"\"\", SyslogMessage)\n    | where array_length(_m) > 0\n    | extend _uri = tostring(_m[0][2])\n    | project TimeGenerated,\n        SrcIp = tostring(_m[0][0]),\n        Method = tostring(_m[0][1]),\n        Host = HostName,\n        UrlPath = tostring(split(_uri, \"?\")[0]),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, _uri),\n        UserAgent = tostring(_m[0][4]),\n        Status = toint(_m[0][3]),\n        Computer,\n        LogSource = \"Syslog\")\n| extend Url = iff(isempty(UrlQuery), UrlPath, strcat(UrlPath, \"?\", UrlQuery))\n// Target = URL brute + URL decodee : les regles cherchent les charges dans les deux formes\n| extend Target = strcat(Url, \" \", url_decode(Url))\n",
+        "query": "// ArtexWebRequests : vue unifiee des requetes HTTP, quelle que soit la source de logs.\n// Utilisee par toutes les regles ARTEX. A enregistrer comme fonction (alias ArtexWebRequests).\n// Chaque source absente de votre espace de travail est ignoree (union isfuzzy=true).\n// Pour ajouter une source (table personnalisee nginx_CL, etc.), ajoutez une branche qui produit\n// les memes colonnes que la datatable ci-dessous.\n// Colonnes ajoutees a la fin : Url, Target (URL brute + decodee) et Direction :\n//   \"entrant\" (client externe, ou source sans IP de destination connue), \"interne\" (prive -> prive),\n//   \"sortant\" (poste interne -> Internet : navigation filtree par le pare-feu). Les regles d'attaque\n//   web ignorent \"sortant\" pour ne pas alerter sur la navigation des utilisateurs.\n// Requetes dont la source est Cloudflare, vues par le pare-feu : ignorees (deja dans Cloudflare_CL\n// avec la vraie IP du client, sinon toutes les alertes viseraient une IP Cloudflare).\nlet _cf = ArtexCloudflareRanges;\nlet _cf4 = toscalar(_cf | where Cidr !contains \":\" | summarize make_list(Cidr));\nlet _cf6 = toscalar(_cf | where Cidr contains \":\" | summarize make_list(Cidr));\nunion isfuzzy=true\n    // Schema de reference : garantit que la fonction marche meme sans aucune source.\n    (datatable(TimeGenerated:datetime, SrcIp:string, Method:string, Host:string, UrlPath:string,\n               UrlQuery:string, UserAgent:string, Status:int, DstIp:string, Computer:string, LogSource:string)[]),\n    // IIS (agent AMA / MMA)\n    (W3CIISLog\n    | project TimeGenerated,\n        SrcIp = cIP,\n        Method = csMethod,\n        Host = tostring(column_ifexists(\"csHost\", \"\")),\n        UrlPath = csUriStem,\n        UrlQuery = iff(csUriQuery == \"-\", \"\", csUriQuery),\n        UserAgent = replace_string(csUserAgent, \"+\", \" \"),\n        Status = toint(scStatus),\n        DstIp = tostring(column_ifexists(\"sIP\", \"\")),\n        Computer,\n        LogSource = \"IIS\"),\n    // Application Gateway / WAF v2 (mode AzureDiagnostics)\n    (AzureDiagnostics\n    | where Category == \"ApplicationGatewayAccessLog\"\n    | extend _uri = tostring(column_ifexists(\"requestUri_s\", \"\"))\n    | project TimeGenerated,\n        SrcIp = tostring(column_ifexists(\"clientIP_s\", \"\")),\n        Method = tostring(column_ifexists(\"httpMethod_s\", \"\")),\n        Host = tostring(column_ifexists(\"host_s\", \"\")),\n        UrlPath = tostring(split(_uri, \"?\")[0]),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, _uri),\n        UserAgent = tostring(column_ifexists(\"userAgent_s\", \"\")),\n        Status = toint(column_ifexists(\"httpStatus_d\", real(null))),\n        DstIp = \"\",\n        Computer = Resource,\n        LogSource = \"AppGateway\"),\n    // Application Gateway (tables specifiques a la ressource)\n    (AGWAccessLogs\n    | project TimeGenerated,\n        SrcIp = ClientIp,\n        Method = HttpMethod,\n        Host,\n        UrlPath = tostring(split(RequestUri, \"?\")[0]),\n        UrlQuery = coalesce(RequestQuery, extract(@\"\\?(.*)$\", 1, RequestUri)),\n        UserAgent,\n        Status = toint(HttpStatus),\n        DstIp = \"\",\n        Computer = _ResourceId,\n        LogSource = \"AppGateway\"),\n    // Azure Front Door (classique / Standard / Premium, mode AzureDiagnostics)\n    (AzureDiagnostics\n    | where Category in (\"FrontDoorAccessLog\", \"FrontdoorAccessLog\")\n    | extend _uri = tostring(column_ifexists(\"requestUri_s\", \"\"))\n    | project TimeGenerated,\n        SrcIp = tostring(column_ifexists(\"clientIp_s\", \"\")),\n        Method = tostring(column_ifexists(\"httpMethod_s\", \"\")),\n        Host = extract(@\"^https?://([^/:]+)\", 1, _uri),\n        UrlPath = extract(@\"^(?:https?://[^/]+)?([^?]*)\", 1, _uri),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, _uri),\n        UserAgent = tostring(column_ifexists(\"userAgent_s\", \"\")),\n        Status = toint(column_ifexists(\"httpStatusCode_s\", \"\")),\n        DstIp = \"\",\n        Computer = Resource,\n        LogSource = \"FrontDoor\"),\n    // Pare-feu / WAF / proxy tiers en CEF (Fortinet, Palo Alto, F5, Imperva, Barracuda, Zscaler...)\n    (CommonSecurityLog\n    | where isnotempty(RequestURL)\n    | where not(coalesce(ipv4_is_in_any_range(SourceIP, _cf4), false) or coalesce(ipv6_is_in_any_range(SourceIP, _cf6), false))\n    | project TimeGenerated,\n        SrcIp = SourceIP,\n        Method = RequestMethod,\n        Host = coalesce(DestinationHostName, extract(@\"^https?://([^/:]+)\", 1, RequestURL)),\n        UrlPath = extract(@\"^(?:https?://[^/]+)?([^?]*)\", 1, RequestURL),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, RequestURL),\n        UserAgent = RequestClientApplication,\n        Status = toint(extract(@\"(?i)(?:^|;)\\s*(?:status|httpStatus|responseCode)=(\\d{3})\", 1, AdditionalExtensions)),\n        DstIp = DestinationIP,\n        Computer,\n        LogSource = strcat(\"CEF:\", DeviceVendor, \" \", DeviceProduct)),\n    // Nginx / Apache envoyes en Syslog (format \"combined\")\n    (Syslog\n    | where ProcessName in~ (\"nginx\", \"httpd\", \"apache\", \"apache2\", \"apache-access\", \"nginx-access\")\n    | extend _m = extract_all(@\"^(\\S+) \\S+ \\S+ \\[[^\\]]+\\] \"\"(\\S+) (\\S+)[^\"\"]*\"\" (\\d{3}) \\S+ \"\"[^\"\"]*\"\" \"\"([^\"\"]*)\"\"\", SyslogMessage)\n    | where array_length(_m) > 0\n    | extend _uri = tostring(_m[0][2])\n    | project TimeGenerated,\n        SrcIp = tostring(_m[0][0]),\n        Method = tostring(_m[0][1]),\n        Host = HostName,\n        UrlPath = tostring(split(_uri, \"?\")[0]),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, _uri),\n        UserAgent = tostring(_m[0][4]),\n        Status = toint(_m[0][3]),\n        DstIp = \"\",\n        Computer,\n        LogSource = \"Syslog\"),\n    // Cloudflare (Logpush \"HTTP requests\" -> Cloudflare_CL). Colonnes avec suffixe (_s, _d) pour le\n    // connecteur Azure Functions, sans suffixe pour CloudflareV2_CL / connecteur CCF : les deux sont lus.\n    (union isfuzzy=true\n        (datatable(TimeGenerated:datetime)[]), Cloudflare_CL, CloudflareV2_CL\n    | extend _uri = coalesce(tostring(column_ifexists(\"ClientRequestURI_s\", \"\")), tostring(column_ifexists(\"ClientRequestURI\", \"\")),\n        tostring(column_ifexists(\"ClientRequestPath_s\", \"\")), tostring(column_ifexists(\"ClientRequestPath\", \"\")))\n    | where isnotempty(_uri)\n    | project TimeGenerated,\n        SrcIp = coalesce(tostring(column_ifexists(\"ClientIP_s\", \"\")), tostring(column_ifexists(\"ClientIP\", \"\"))),\n        Method = coalesce(tostring(column_ifexists(\"ClientRequestMethod_s\", \"\")), tostring(column_ifexists(\"ClientRequestMethod\", \"\"))),\n        Host = coalesce(tostring(column_ifexists(\"ClientRequestHost_s\", \"\")), tostring(column_ifexists(\"ClientRequestHost\", \"\"))),\n        UrlPath = tostring(split(_uri, \"?\")[0]),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, _uri),\n        UserAgent = coalesce(tostring(column_ifexists(\"ClientRequestUserAgent_s\", \"\")), tostring(column_ifexists(\"ClientRequestUserAgent\", \"\"))),\n        Status = toint(coalesce(tostring(column_ifexists(\"EdgeResponseStatus_d\", \"\")), tostring(column_ifexists(\"EdgeResponseStatus\", \"\")))),\n        DstIp = \"\",\n        Computer = coalesce(tostring(column_ifexists(\"ClientRequestHost_s\", \"\")), tostring(column_ifexists(\"ClientRequestHost\", \"\"))),\n        LogSource = \"Cloudflare\"),\n    // FortiGate en table personnalisee FORTIGATE_CL (voir la fonction ArtexFortiGate). La version CEF\n    // est deja couverte par la branche CommonSecurityLog ci-dessus.\n    (ArtexFortiGate\n    | where LogSource == \"FORTIGATE_CL\" and isnotempty(Url)\n    | where not(coalesce(ipv4_is_in_any_range(SrcIp, _cf4), false) or coalesce(ipv6_is_in_any_range(SrcIp, _cf6), false))\n    | extend _uri = extract(@\"^(?:https?://[^/]+)?(.*)$\", 1, Url)\n    | project TimeGenerated, SrcIp, Method = \"\",\n        Host = coalesce(Host, extract(@\"^https?://([^/:]+)\", 1, Url)),\n        UrlPath = tostring(split(_uri, \"?\")[0]),\n        UrlQuery = extract(@\"\\?(.*)$\", 1, _uri),\n        UserAgent, Status = toint(int(null)), DstIp, Computer = Device, LogSource)\n| extend Direction = case(\n    isempty(DstIp) or not(coalesce(ipv4_is_private(SrcIp), false)), \"entrant\",\n    coalesce(ipv4_is_private(DstIp), false), \"interne\",\n    \"sortant\")\n| extend Url = iff(isempty(UrlQuery), UrlPath, strcat(UrlPath, \"?\", UrlQuery))\n// Target = URL brute + URL decodee : les regles cherchent les charges dans les deux formes\n| extend Target = strcat(Url, \" \", url_decode(Url))\n",
         "version": 2
       }
     },
@@ -68,8 +88,10 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000001')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - User-Agent d'evaluation ARTEX-Assessment",
@@ -130,8 +152,10 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000002')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - User-Agents des outils embarques (sqlmap, ffuf, nmap NSE, hydra, nuclei, dalfox, headless)",
@@ -197,15 +221,17 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000003')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Tentative de LFI ou de traversee de repertoire",
         "description": "Charges LFI classiques testees par les workers ARTEX (nuclei, ffuf, tests du planner) avant la chaine\nphp2shell. Un code HTTP 200 sur ces requetes merite une verification immediate du serveur.\nEquivalent Sigma : rules/sigma/artex_lfi_traversal.yml. Suricata : SID 9100050.",
         "severity": "High",
         "enabled": "[parameters('enableRules')]",
-        "query": "ArtexWebRequests\n| where Target matches regex @\"(?i)(\\.\\./){3,}|(%2e%2e(%2f|/)){3,}|(\\.\\.%2f){2,}|/etc/passwd|php://(filter|input)|data://text/plain|expect://\"\n| where SrcIp !in (ArtexAllowlist)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Attempts = count(),\n    Http200 = countif(Status == 200), SampleUrls = make_set(Url, 10), Hosts = make_set(Host, 20),\n    UserAgents = make_set(UserAgent, 5)\n    by SrcIp\n",
+        "query": "ArtexWebRequests\n| where Direction != \"sortant\"\n| where Target matches regex @\"(?i)(\\.\\./){3,}|(%2e%2e(%2f|/)){3,}|(\\.\\.%2f){2,}|/etc/passwd|php://(filter|input)|data://text/plain|expect://\"\n| where SrcIp !in (ArtexAllowlist)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Attempts = count(),\n    Http200 = countif(Status == 200), SampleUrls = make_set(Url, 10), Hosts = make_set(Host, 20),\n    UserAgents = make_set(UserAgent, 5)\n    by SrcIp\n",
         "queryFrequency": "PT1H",
         "queryPeriod": "PT1H",
         "triggerOperator": "GreaterThan",
@@ -259,15 +285,17 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000004')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX php2shell - Inclusion d'un fichier de session PHP via LFI",
         "description": "Etape finale de la chaine php2shell d'ARTEX : un parametre d'inclusion pointe vers un fichier sess_*\nrempli au prealable via PHP_SESSION_UPLOAD_PROGRESS, ce qui execute du code sur le serveur.\nUn code HTTP 200 indique une compromission probable (P1 du playbook) : isoler et collecter les preuves.\nEquivalent Sigma : rules/sigma/artex_php2shell_session_lfi.yml. Suricata : SID 9100040-9100042.",
         "severity": "High",
         "enabled": "[parameters('enableRules')]",
-        "query": "ArtexWebRequests\n| where Target contains \"sess_\"\n| where Target matches regex @\"(?i)sess_[a-z0-9,-]{6,}\"\n| where Target matches regex @\"(?i)(\\.\\./|%2e%2e|/tmp/|/var/lib/php)\"\n| where SrcIp !in (ArtexAllowlist)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Attempts = count(),\n    Http200 = countif(Status == 200), Statuses = make_set(Status), SampleUrls = make_set(Url, 10)\n    by SrcIp, Host, Computer\n| extend Verdict = iff(Http200 > 0, \"Compromission probable (HTTP 200)\", \"Tentative\")\n",
+        "query": "ArtexWebRequests\n| where Direction != \"sortant\"\n| where Target contains \"sess_\"\n| where Target matches regex @\"(?i)sess_[a-z0-9,-]{6,}\"\n| where Target matches regex @\"(?i)(\\.\\./|%2e%2e|/tmp/|/var/lib/php)\"\n| where SrcIp !in (ArtexAllowlist)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Attempts = count(),\n    Http200 = countif(Status == 200), Statuses = make_set(Status), SampleUrls = make_set(Url, 10)\n    by SrcIp, Host, Computer\n| extend Verdict = iff(Http200 > 0, \"Compromission probable (HTTP 200)\", \"Tentative\")\n",
         "queryFrequency": "PT15M",
         "queryPeriod": "PT15M",
         "triggerOperator": "GreaterThan",
@@ -334,15 +362,17 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000005')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Sondes SQLi et XSS automatisees (sqlmap, dalfox, nuclei)",
         "description": "Rafale de charges SQLi/XSS generees par les outils d'ARTEX. Seuil : 3 requetes suspectes par IP\nsur l'heure (ajustable via la variable seuil).\nEquivalent Sigma : rules/sigma/artex_sqli_xss_probes.yml.",
         "severity": "Medium",
         "enabled": "[parameters('enableRules')]",
-        "query": "let seuil = 3;\nlet sqli = @\"(?i)union(\\s|\\+|/\\*\\*/)+(all(\\s|\\+)+)?select|sleep\\(\\s*\\d+\\s*\\)|waitfor(\\s|\\+)+delay|(\\s|\\+)and(\\s|\\+)+1=1|extractvalue\\(|updatexml\\(|'(\\s|\\+)*or(\\s|\\+)*'?1'?(\\s|\\+)*=(\\s|\\+)*'?1\";\nlet xss = @\"(?i)<script|onerror(\\s|\\+)*=|onload(\\s|\\+)*=(\\s|\\+)*alert|javascript:alert|<svg\";\nArtexWebRequests\n| where isnotempty(UrlQuery)\n| extend IsSqli = Target matches regex sqli, IsXss = Target matches regex xss\n| where IsSqli or IsXss\n| where SrcIp !in (ArtexAllowlist)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Probes = count(),\n    SqliProbes = countif(IsSqli), XssProbes = countif(IsXss), Http500 = countif(Status >= 500),\n    SampleUrls = make_set(Url, 10), Hosts = make_set(Host, 20), UserAgents = make_set(UserAgent, 5)\n    by SrcIp\n| where Probes >= seuil\n",
+        "query": "let seuil = 3;\nlet sqli = @\"(?i)union(\\s|\\+|/\\*\\*/)+(all(\\s|\\+)+)?select|sleep\\(\\s*\\d+\\s*\\)|waitfor(\\s|\\+)+delay|(\\s|\\+)and(\\s|\\+)+1=1|extractvalue\\(|updatexml\\(|'(\\s|\\+)*or(\\s|\\+)*'?1'?(\\s|\\+)*=(\\s|\\+)*'?1\";\nlet xss = @\"(?i)<script|onerror(\\s|\\+)*=|onload(\\s|\\+)*=(\\s|\\+)*alert|javascript:alert|<svg\";\nArtexWebRequests\n| where Direction != \"sortant\"\n| where isnotempty(UrlQuery)\n| extend IsSqli = Target matches regex sqli, IsXss = Target matches regex xss\n| where IsSqli or IsXss\n| where SrcIp !in (ArtexAllowlist)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Probes = count(),\n    SqliProbes = countif(IsSqli), XssProbes = countif(IsXss), Http500 = countif(Status >= 500),\n    SampleUrls = make_set(Url, 10), Hosts = make_set(Host, 20), UserAgents = make_set(UserAgent, 5)\n    by SrcIp\n| where Probes >= seuil\n",
         "queryFrequency": "PT1H",
         "queryPeriod": "PT1H",
         "triggerOperator": "GreaterThan",
@@ -397,15 +427,17 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000006')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Rafale de requetes ou enumeration massive (ffuf, katana, nuclei)",
         "description": "ARTEX tourne par defaut sans limitation de debit (profil de bruit \"off\") : rafales de requetes et\ncentaines de 404 en quelques minutes pendant l'enumeration. Detecte, par tranche de 5 minutes, une IP\nqui depasse 500 requetes, ou 100 reponses 404 sur au moins 100 chemins differents.\nLe profil \"quiet\" (~2 req/s) est couvert par la requete de chasse artex_slow_scan.kql.\nSuricata : SID 9100060.",
         "severity": "Medium",
         "enabled": "[parameters('enableRules')]",
-        "query": "let seuilRequetes = 500;\nlet seuil404 = 100;\nArtexWebRequests\n| where SrcIp !in (ArtexAllowlist)\n| summarize Requests = count(), NotFound = countif(Status == 404), DistinctPaths = dcount(UrlPath),\n    UserAgents = make_set(UserAgent, 5), Hosts = make_set(Host, 10)\n    by SrcIp, Window = bin(TimeGenerated, 5m)\n| where Requests >= seuilRequetes or (NotFound >= seuil404 and DistinctPaths >= seuil404)\n| summarize StartTime = min(Window), EndTime = max(Window) + 5m, PeakRequestsPer5m = max(Requests),\n    Total404 = sum(NotFound), MaxDistinctPaths = max(DistinctPaths),\n    SampleUserAgents = take_any(UserAgents), SampleHosts = take_any(Hosts)\n    by SrcIp\n",
+        "query": "let seuilRequetes = 500;\nlet seuil404 = 100;\nArtexWebRequests\n| where Direction != \"sortant\"\n| where SrcIp !in (ArtexAllowlist)\n| summarize Requests = count(), NotFound = countif(Status == 404), DistinctPaths = dcount(UrlPath),\n    UserAgents = make_set(UserAgent, 5), Hosts = make_set(Host, 10)\n    by SrcIp, Window = bin(TimeGenerated, 5m)\n| where Requests >= seuilRequetes or (NotFound >= seuil404 and DistinctPaths >= seuil404)\n| summarize StartTime = min(Window), EndTime = max(Window) + 5m, PeakRequestsPer5m = max(Requests),\n    Total404 = sum(NotFound), MaxDistinctPaths = max(DistinctPaths),\n    SampleUserAgents = take_any(UserAgents), SampleHosts = take_any(Hosts)\n    by SrcIp\n",
         "queryFrequency": "PT1H",
         "queryPeriod": "PT1H",
         "triggerOperator": "GreaterThan",
@@ -459,15 +491,17 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000007')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Score d'attaque par IP (equivalent de artex_triage.py)",
         "description": "Reprend le score de tools/artex_triage.py : chaque signature (UA d'outil, charge LFI/SQLi/XSS,\nphp2shell, OAST, injection de commande) compte une fois par IP avec son poids, plus des bonus\ncomportementaux (rafale, 404 massifs, rotation de User-Agents). Alerte a partir de 100 (CRITIQUE),\nce qui correspond a une chaine reconnaissance + exploitation typique d'ARTEX.\nFenetre : 6 heures, evaluee toutes les heures.",
         "severity": "High",
         "enabled": "[parameters('enableRules')]",
-        "query": "let seuilScore = 100;\nlet web = ArtexWebRequests\n  | where isnotempty(SrcIp)\n  | where SrcIp !in (ArtexAllowlist);\n// Chaque signature vaut 1 si l'IP l'a touchee au moins une fois (poids compte une seule fois)\nlet hits = web\n  | extend\n      ua_artex = UserAgent matches regex @\"(?i)^ARTEX-Assessment/\",\n      ua_sqlmap = UserAgent matches regex @\"(?i)sqlmap/\",\n      ua_ffuf = UserAgent matches regex @\"(?i)Fuzz Faster U Fool\",\n      ua_nmap = UserAgent matches regex @\"(?i)Nmap Scripting Engine\",\n      ua_hydra = UserAgent matches regex @\"(?i)\\(Hydra\\)\",\n      ua_headless = UserAgent matches regex @\"(?i)HeadlessChrome\",\n      ua_nuclei = UserAgent matches regex @\"(?i)nuclei\",\n      ua_dalfox = UserAgent matches regex @\"(?i)dalfox\",\n      ua_pd = UserAgent matches regex @\"(?i)katana|httpx|projectdiscovery\",\n      ua_bbot = UserAgent matches regex @\"(?i)bbot\",\n      ua_script = UserAgent matches regex @\"(?i)python-requests|python-urllib|aiohttp|Go-http-client|curl/|Wget/\",\n      p_sess = Target matches regex @\"(?i)sess_[a-z0-9,-]{6,}\",\n      p_upload = Target matches regex @\"(?i)PHP_SESSION_UPLOAD_PROGRESS\",\n      p_lfi = Target matches regex @\"(?i)(\\.\\./){3,}|/etc/passwd|php://(filter|input)|data://text/plain|expect://\",\n      p_sqli = Target matches regex @\"(?i)union(\\s|\\+)+all(\\s|\\+)+select|sleep\\(\\d+\\)|waitfor(\\s|\\+)+delay|extractvalue\\(|updatexml\\(|'(\\s|\\+)*or(\\s|\\+)*'?1'?(\\s|\\+)*=(\\s|\\+)*'?1\",\n      p_xss = Target matches regex @\"(?i)<script|onerror\\s*=|onload\\s*=|javascript:alert|<svg\",\n      p_oast = Target matches regex @\"(?i)\\.oast\\.(pro|live|site|online|fun|me)|interact\\.sh\",\n      p_tpl = Target matches regex @\"(?i)\\$\\{jndi:|\\{\\{\\d+\\*\\d+\\}\\}|\\$\\{\\d+\\*\\d+\\}\",\n      p_cmd = Target matches regex @\"(?i);\\s*(id|whoami|uname)\\b|\\|\\s*(id|whoami)\\b|`id`|\\$\\(id\\)\"\n  | summarize\n      ua_artex = max(toint(ua_artex)), ua_sqlmap = max(toint(ua_sqlmap)), ua_ffuf = max(toint(ua_ffuf)),\n      ua_nmap = max(toint(ua_nmap)), ua_hydra = max(toint(ua_hydra)), ua_headless = max(toint(ua_headless)),\n      ua_nuclei = max(toint(ua_nuclei)), ua_dalfox = max(toint(ua_dalfox)), ua_pd = max(toint(ua_pd)),\n      ua_bbot = max(toint(ua_bbot)), ua_script = max(toint(ua_script)),\n      p_sess = max(toint(p_sess)), p_upload = max(toint(p_upload)), p_lfi = max(toint(p_lfi)),\n      p_sqli = max(toint(p_sqli)), p_xss = max(toint(p_xss)), p_oast = max(toint(p_oast)),\n      p_tpl = max(toint(p_tpl)), p_cmd = max(toint(p_cmd)),\n      Requests = count(), Errors4xx = countif(Status between (400 .. 499)),\n      DistinctPaths = dcount(UrlPath), DistinctUA = dcount(UserAgent),\n      StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Hosts = make_set(Host, 20)\n      by SrcIp;\nlet peaks = web\n  | summarize c = count() by SrcIp, bin(TimeGenerated, 5m)\n  | summarize PeakRequestsPer5m = max(c) by SrcIp;\nhits\n| join kind=leftouter peaks on SrcIp\n| extend SignatureScore =\n      100 * ua_artex + 60 * ua_sqlmap + 50 * ua_ffuf + 40 * ua_nmap + 60 * ua_hydra + 20 * ua_headless\n    + 50 * ua_nuclei + 50 * ua_dalfox + 40 * ua_pd + 40 * ua_bbot + 10 * ua_script\n    + 80 * p_sess + 60 * p_upload + 40 * p_lfi + 40 * p_sqli + 20 * p_xss + 50 * p_oast\n    + 30 * p_tpl + 40 * p_cmd\n| extend BonusBurst = iff(PeakRequestsPer5m >= 500, 30, 0),\n    BonusEnum = iff(DistinctPaths >= 200 and todouble(Errors4xx) / Requests > 0.6, 30, 0),\n    BonusUA = iff(DistinctUA >= 5, 20, 0)\n| extend Score = SignatureScore + BonusBurst + BonusEnum + BonusUA\n| where Score >= seuilScore\n| extend Signatures = bag_pack(\n      \"ARTEX-Assessment\", ua_artex, \"sqlmap\", ua_sqlmap, \"ffuf\", ua_ffuf, \"nmap\", ua_nmap,\n      \"hydra\", ua_hydra, \"headless\", ua_headless, \"nuclei\", ua_nuclei, \"dalfox\", ua_dalfox,\n      \"projectdiscovery\", ua_pd, \"bbot\", ua_bbot, \"script\", ua_script,\n      \"php2shell_sess\", p_sess, \"upload_progress\", p_upload, \"lfi\", p_lfi, \"sqli\", p_sqli,\n      \"xss\", p_xss, \"oast\", p_oast, \"template_jndi\", p_tpl, \"cmd_injection\", p_cmd,\n      \"rafale\", BonusBurst / 30, \"enumeration\", BonusEnum / 30, \"rotation_ua\", BonusUA / 20)\n| mv-apply s = Signatures on (where toint(s[tostring(bag_keys(s)[0])]) == 1\n    | summarize SignatureList = make_list(tostring(bag_keys(s)[0])))\n| extend Level = case(Score >= 100, \"CRITIQUE\", Score >= 60, \"ELEVE\", Score >= 30, \"MOYEN\", \"FAIBLE\")\n| project SrcIp, Score, Level, Signatures = strcat_array(SignatureList, \", \"), Requests, Errors4xx,\n    DistinctPaths, DistinctUA, PeakRequestsPer5m, StartTime, EndTime, Hosts\n| order by Score desc\n",
+        "query": "let seuilScore = 100;\nlet web = ArtexWebRequests\n  | where Direction != \"sortant\"\n  | where isnotempty(SrcIp)\n  | where SrcIp !in (ArtexAllowlist);\n// Chaque signature vaut 1 si l'IP l'a touchee au moins une fois (poids compte une seule fois)\nlet hits = web\n  | extend\n      ua_artex = UserAgent matches regex @\"(?i)^ARTEX-Assessment/\",\n      ua_sqlmap = UserAgent matches regex @\"(?i)sqlmap/\",\n      ua_ffuf = UserAgent matches regex @\"(?i)Fuzz Faster U Fool\",\n      ua_nmap = UserAgent matches regex @\"(?i)Nmap Scripting Engine\",\n      ua_hydra = UserAgent matches regex @\"(?i)\\(Hydra\\)\",\n      ua_headless = UserAgent matches regex @\"(?i)HeadlessChrome\",\n      ua_nuclei = UserAgent matches regex @\"(?i)nuclei\",\n      ua_dalfox = UserAgent matches regex @\"(?i)dalfox\",\n      ua_pd = UserAgent matches regex @\"(?i)katana|httpx|projectdiscovery\",\n      ua_bbot = UserAgent matches regex @\"(?i)bbot\",\n      ua_script = UserAgent matches regex @\"(?i)python-requests|python-urllib|aiohttp|Go-http-client|curl/|Wget/\",\n      p_sess = Target matches regex @\"(?i)sess_[a-z0-9,-]{6,}\",\n      p_upload = Target matches regex @\"(?i)PHP_SESSION_UPLOAD_PROGRESS\",\n      p_lfi = Target matches regex @\"(?i)(\\.\\./){3,}|/etc/passwd|php://(filter|input)|data://text/plain|expect://\",\n      p_sqli = Target matches regex @\"(?i)union(\\s|\\+)+all(\\s|\\+)+select|sleep\\(\\d+\\)|waitfor(\\s|\\+)+delay|extractvalue\\(|updatexml\\(|'(\\s|\\+)*or(\\s|\\+)*'?1'?(\\s|\\+)*=(\\s|\\+)*'?1\",\n      p_xss = Target matches regex @\"(?i)<script|onerror\\s*=|onload\\s*=|javascript:alert|<svg\",\n      p_oast = Target matches regex @\"(?i)\\.oast\\.(pro|live|site|online|fun|me)|interact\\.sh\",\n      p_tpl = Target matches regex @\"(?i)\\$\\{jndi:|\\{\\{\\d+\\*\\d+\\}\\}|\\$\\{\\d+\\*\\d+\\}\",\n      p_cmd = Target matches regex @\"(?i);\\s*(id|whoami|uname)\\b|\\|\\s*(id|whoami)\\b|`id`|\\$\\(id\\)\"\n  | summarize\n      ua_artex = max(toint(ua_artex)), ua_sqlmap = max(toint(ua_sqlmap)), ua_ffuf = max(toint(ua_ffuf)),\n      ua_nmap = max(toint(ua_nmap)), ua_hydra = max(toint(ua_hydra)), ua_headless = max(toint(ua_headless)),\n      ua_nuclei = max(toint(ua_nuclei)), ua_dalfox = max(toint(ua_dalfox)), ua_pd = max(toint(ua_pd)),\n      ua_bbot = max(toint(ua_bbot)), ua_script = max(toint(ua_script)),\n      p_sess = max(toint(p_sess)), p_upload = max(toint(p_upload)), p_lfi = max(toint(p_lfi)),\n      p_sqli = max(toint(p_sqli)), p_xss = max(toint(p_xss)), p_oast = max(toint(p_oast)),\n      p_tpl = max(toint(p_tpl)), p_cmd = max(toint(p_cmd)),\n      Requests = count(), Errors4xx = countif(Status between (400 .. 499)),\n      DistinctPaths = dcount(UrlPath), DistinctUA = dcount(UserAgent),\n      StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Hosts = make_set(Host, 20)\n      by SrcIp;\nlet peaks = web\n  | summarize c = count() by SrcIp, bin(TimeGenerated, 5m)\n  | summarize PeakRequestsPer5m = max(c) by SrcIp;\nhits\n| join kind=leftouter peaks on SrcIp\n| extend SignatureScore =\n      100 * ua_artex + 60 * ua_sqlmap + 50 * ua_ffuf + 40 * ua_nmap + 60 * ua_hydra + 20 * ua_headless\n    + 50 * ua_nuclei + 50 * ua_dalfox + 40 * ua_pd + 40 * ua_bbot + 10 * ua_script\n    + 80 * p_sess + 60 * p_upload + 40 * p_lfi + 40 * p_sqli + 20 * p_xss + 50 * p_oast\n    + 30 * p_tpl + 40 * p_cmd\n| extend BonusBurst = iff(PeakRequestsPer5m >= 500, 30, 0),\n    BonusEnum = iff(DistinctPaths >= 200 and todouble(Errors4xx) / Requests > 0.6, 30, 0),\n    BonusUA = iff(DistinctUA >= 5, 20, 0)\n| extend Score = SignatureScore + BonusBurst + BonusEnum + BonusUA\n| where Score >= seuilScore\n| extend Signatures = bag_pack(\n      \"ARTEX-Assessment\", ua_artex, \"sqlmap\", ua_sqlmap, \"ffuf\", ua_ffuf, \"nmap\", ua_nmap,\n      \"hydra\", ua_hydra, \"headless\", ua_headless, \"nuclei\", ua_nuclei, \"dalfox\", ua_dalfox,\n      \"projectdiscovery\", ua_pd, \"bbot\", ua_bbot, \"script\", ua_script,\n      \"php2shell_sess\", p_sess, \"upload_progress\", p_upload, \"lfi\", p_lfi, \"sqli\", p_sqli,\n      \"xss\", p_xss, \"oast\", p_oast, \"template_jndi\", p_tpl, \"cmd_injection\", p_cmd,\n      \"rafale\", BonusBurst / 30, \"enumeration\", BonusEnum / 30, \"rotation_ua\", BonusUA / 20)\n| mv-apply s = Signatures on (where toint(s[tostring(bag_keys(s)[0])]) == 1\n    | summarize SignatureList = make_list(tostring(bag_keys(s)[0])))\n| extend Level = case(Score >= 100, \"CRITIQUE\", Score >= 60, \"ELEVE\", Score >= 30, \"MOYEN\", \"FAIBLE\")\n| project SrcIp, Score, Level, Signatures = strcat_array(SignatureList, \", \"), Requests, Errors4xx,\n    DistinctPaths, DistinctUA, PeakRequestsPer5m, StartTime, EndTime, Hosts\n| order by Score desc\n",
         "queryFrequency": "PT1H",
         "queryPeriod": "PT6H",
         "triggerOperator": "GreaterThan",
@@ -529,8 +563,10 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000008')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Instance ARTEX lancee sur un hote interne",
@@ -590,8 +626,10 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000009')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Callback OAST (interactsh) depuis un serveur interne",
@@ -662,8 +700,10 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000010')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Alertes Suricata du kit ARTEX (SID 9100001-9100099)",
@@ -726,8 +766,10 @@
       "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000011')]",
       "kind": "Scheduled",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Verification de mise a jour d'une instance ARTEX interne",
@@ -782,17 +824,409 @@
       }
     },
     {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000012')]",
+      "kind": "Scheduled",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
+      ],
+      "properties": {
+        "displayName": "ARTEX - Commande systeme lancee par un processus web (RCE / php2shell abouti)",
+        "description": "Un processus de serveur web (php-fpm, php-cgi, apache2, httpd, nginx, w3wp) lance un shell ou un\noutil de reconnaissance (sh, bash, cmd, powershell, whoami, id, curl, wget...). C'est la trace cote\nserveur d'une execution de code reussie : etape finale de la chaine php2shell d'ARTEX (LFI ->\ninclusion de sess_*), ou d'un webshell. Complete les regles 03/04 qui ne voient que la requete.\nSources : Defender for Endpoint (DeviceProcessEvents, Windows et Linux), evenements 4688\n(SecurityEvent). Faux positifs : applications qui appellent legitimement un binaire (sendmail,\nconvert, git) ; les ajouter a la liste \"exclusions\".",
+        "severity": "High",
+        "enabled": "[parameters('enableRules')]",
+        "query": "let webProc = @\"(?i)^(w3wp\\.exe|php-cgi(\\.exe)?|php[\\d.]*(\\.exe)?|php-fpm[\\d.]*|httpd(\\.exe)?|apache2?|nginx(\\.exe)?|lighttpd|tomcat\\d*(\\.exe)?)$\";\nlet shells = dynamic([\"cmd.exe\", \"powershell.exe\", \"pwsh.exe\", \"sh\", \"bash\", \"dash\", \"zsh\", \"ash\",\n    \"whoami\", \"whoami.exe\", \"id\", \"uname\", \"hostname\", \"curl\", \"wget\", \"nc\", \"ncat\", \"netcat\",\n    \"python\", \"python3\", \"perl\", \"certutil.exe\", \"bitsadmin.exe\", \"mshta.exe\", \"rundll32.exe\",\n    \"net.exe\", \"net1.exe\", \"nltest.exe\", \"systeminfo.exe\"]);\n// Sous-chaines de lignes de commande legitimes a ignorer (ex. \"sendmail -t\", \"/usr/bin/convert\")\nlet exclusions = dynamic([\"__exclusion_a_definir__\"]);\nunion isfuzzy=true\n  (datatable(TimeGenerated:datetime, HostName:string, AccountName:string, ParentProcess:string,\n             Process:string, CommandLine:string, LogSource:string)[]),\n  (DeviceProcessEvents\n  | where InitiatingProcessFileName matches regex webProc\n  | where FileName in~ (shells)\n  | project TimeGenerated, HostName = DeviceName, AccountName, ParentProcess = InitiatingProcessFileName,\n      Process = FileName, CommandLine = ProcessCommandLine, LogSource = \"MDE\"),\n  (SecurityEvent\n  | where EventID == 4688\n  | where ParentProcessName has_any (\"w3wp.exe\", \"php-cgi.exe\", \"php.exe\", \"httpd.exe\", \"nginx.exe\")\n  | extend Process = extract(@\"([^\\\\/]+)$\", 1, NewProcessName)\n  | where Process in~ (shells)\n  | project TimeGenerated, HostName = Computer, AccountName = SubjectUserName, ParentProcess = ParentProcessName,\n      Process, CommandLine, LogSource = \"SecurityEvent 4688\")\n| where not(CommandLine has_any (exclusions))\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Executions = count(),\n    Processes = make_set(Process, 10), CommandLines = make_set(CommandLine, 10), Accounts = make_set(AccountName, 5)\n    by HostName, ParentProcess, LogSource\n",
+        "queryFrequency": "PT15M",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT5H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Execution",
+          "Persistence"
+        ],
+        "techniques": [
+          "T1059",
+          "T1505"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "HostName"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "Executions": "Executions"
+        },
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Commande systeme lancee par {{ParentProcess}} sur {{HostName}}"
+        },
+        "incidentConfiguration": {
+          "createIncident": "[parameters('createIncidents')]",
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Host"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000013')]",
+      "kind": "Scheduled",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
+      ],
+      "properties": {
+        "displayName": "ARTEX - Script cree dans une racine web par le serveur web (depot de webshell)",
+        "description": "Un fichier .php/.phtml/.aspx/.jsp est cree ou modifie dans une racine web par le processus du\nserveur web lui-meme. Apres une RCE (php2shell), ARTEX et ses outils deposent souvent un webshell\nminimal pour verifier l'execution. Equivalent comportemental de la regle YARA\nARTEX_PHP_Webshell_Generic (Sentinel ne lit pas le contenu des fichiers : lancer YARA sur le\nfichier signale). Source : Defender for Endpoint (DeviceFileEvents).\nFaux positifs : mises a jour d'un CMS par lui-meme (WordPress, Drupal) ; completer \"exclusionsChemins\".",
+        "severity": "Medium",
+        "enabled": "[parameters('enableRules')]",
+        "query": "let webProc = @\"(?i)^(w3wp\\.exe|php-cgi(\\.exe)?|php[\\d.]*(\\.exe)?|php-fpm[\\d.]*|httpd(\\.exe)?|apache2?|nginx(\\.exe)?|lighttpd|tomcat\\d*(\\.exe)?)$\";\nlet scripts = @\"(?i)\\.(php\\d?|phtml|phar|aspx?|ashx|asmx|jspx?)$\";\nlet racines = @\"(?i)(/var/www/|/srv/(www|http)/|/usr/share/nginx/|/htdocs/|/public_html/|\\\\inetpub\\\\|\\\\wwwroot\\\\)\";\nlet exclusionsChemins = dynamic([\"/wp-content/upgrade/\", \"/wp-content/cache/\"]);\nDeviceFileEvents\n| where ActionType in (\"FileCreated\", \"FileModified\", \"FileRenamed\")\n| where FileName matches regex scripts\n| where InitiatingProcessFileName matches regex webProc\n| where FolderPath matches regex racines\n| where not(FolderPath has_any (exclusionsChemins))\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Files = dcount(FolderPath),\n    Paths = make_set(FolderPath, 20), Hashes = make_set(SHA256, 20), Accounts = make_set(InitiatingProcessAccountName, 5)\n    by HostName = DeviceName, WebProcess = InitiatingProcessFileName\n",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT5H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Persistence"
+        ],
+        "techniques": [
+          "T1505"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "HostName"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "Files": "Files"
+        },
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Script depose par {{WebProcess}} dans une racine web sur {{HostName}}"
+        },
+        "incidentConfiguration": {
+          "createIncident": "[parameters('createIncidents')]",
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Host"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000014')]",
+      "kind": "Scheduled",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
+      ],
+      "properties": {
+        "displayName": "ARTEX - Signatures IPS/WAF d'outils ARTEX ou attaque multi-vecteurs (FortiGate, Cloudflare)",
+        "description": "Remplace la regle 10 (alertes Suricata) dans un espace sans Suricata : lit les signatures IPS du\nFortiGate (FORTIGATE_CL ou CommonSecurityLog) et les regles WAF/securite de Cloudflare (Cloudflare_CL).\nAlerte si une IP declenche une signature d'outil embarque par ARTEX (sqlmap, nmap, nuclei, ffuf,\nhydra, dalfox, ou une signature personnalisee dont le nom contient \"ARTEX\", voir\nrules/fortigate et rules/cloudflare), ou au moins 3 familles d'attaque distinctes en 1 h (SQLi, XSS,\nLFI, RCE, scan) : c'est le profil d'un agent autonome qui enchaine les tests.",
+        "severity": "Medium",
+        "enabled": "[parameters('enableRules')]",
+        "query": "let outils = @\"(?i)artex|sqlmap|nmap|nuclei|ffuf|hydra|dalfox|nikto|dirbuster|gobuster|wpscan|masscan|interactsh\";\nunion isfuzzy=true\n  (datatable(TimeGenerated:datetime, SrcIp:string, DstIp:string, Signature:string, Action:string, LogSource:string)[]),\n  (ArtexFortiGate\n  | where isnotempty(AttackName)\n  | project TimeGenerated, SrcIp, DstIp, Signature = AttackName, Action, LogSource),\n  (union isfuzzy=true (datatable(TimeGenerated:datetime)[]), Cloudflare_CL, CloudflareV2_CL\n  | extend Signature = coalesce(tostring(column_ifexists(\"SecurityRuleDescription_s\", \"\")),\n      tostring(column_ifexists(\"SecurityRuleDescription\", \"\")), tostring(column_ifexists(\"WAFRuleMessage_s\", \"\")),\n      tostring(column_ifexists(\"WAFRuleMessage\", \"\")), tostring(column_ifexists(\"SecurityRuleID_s\", \"\")),\n      tostring(column_ifexists(\"WAFRuleID_s\", \"\")))\n  | extend Action = coalesce(tostring(column_ifexists(\"SecurityAction_s\", \"\")), tostring(column_ifexists(\"SecurityAction\", \"\")),\n      tostring(column_ifexists(\"WAFAction_s\", \"\")), tostring(column_ifexists(\"WAFAction\", \"\")))\n  | where isnotempty(Signature) and Action !in~ (\"\", \"unknown\", \"allow\", \"skip\")\n  | project TimeGenerated,\n      SrcIp = coalesce(tostring(column_ifexists(\"ClientIP_s\", \"\")), tostring(column_ifexists(\"ClientIP\", \"\"))),\n      DstIp = coalesce(tostring(column_ifexists(\"ClientRequestHost_s\", \"\")), tostring(column_ifexists(\"ClientRequestHost\", \"\"))),\n      Signature, Action, LogSource = \"Cloudflare\")\n| where isnotempty(SrcIp)\n| where SrcIp !in (ArtexAllowlist)\n| extend Famille = case(\n    Signature matches regex outils, \"outil\",\n    Signature matches regex @\"(?i)sql\", \"SQLi\",\n    Signature matches regex @\"(?i)xss|cross.?site\", \"XSS\",\n    Signature matches regex @\"(?i)travers|lfi|file.?inclusion|passwd\", \"LFI\",\n    Signature matches regex @\"(?i)command|rce|remote.?code|exec|shell\", \"RCE\",\n    Signature matches regex @\"(?i)scan|probe|recon|brute\", \"scan\",\n    \"autre\")\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Hits = count(),\n    Familles = make_set(Famille), Signatures = make_set(Signature, 20), Actions = make_set(Action, 5),\n    Targets = make_set(DstIp, 20), LogSources = make_set(LogSource, 5)\n    by SrcIp\n| extend FamilyCount = array_length(set_difference(Familles, dynamic([\"autre\"])))\n| where set_has_element(Familles, \"outil\") or FamilyCount >= 3\n",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT5H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Reconnaissance",
+          "InitialAccess"
+        ],
+        "techniques": [
+          "T1595",
+          "T1190"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SrcIp"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "Hits": "Hits",
+          "FamilyCount": "FamilyCount"
+        },
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Signatures IPS/WAF d'attaque automatisee depuis {{SrcIp}}"
+        },
+        "incidentConfiguration": {
+          "createIncident": "[parameters('createIncidents')]",
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "IP"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000015')]",
+      "kind": "Scheduled",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
+      ],
+      "properties": {
+        "displayName": "ARTEX - Acces direct a un serveur d'origine sans passer par Cloudflare",
+        "description": "Les modules de reconnaissance d'ARTEX (subfinder, bbot, httpx) retrouvent souvent l'IP reelle des\nserveurs places derriere Cloudflare, puis attaquent l'origine directement : le WAF Cloudflare et\nCloudflare_CL ne voient alors plus rien. Cette regle cherche, dans les journaux FortiGate, des\nsessions web acceptees vers une IP d'origine depuis une IP publique qui n'appartient pas a Cloudflare.\nPrerequis : watchlist \"ArtexOrigines\" (colonne OriginIp, cle OriginIp) listant les IP publiques ET\nprivees (apres NAT) de vos serveurs publies derriere Cloudflare. Sans watchlist, la regle ne\nrenvoie rien. Correctif durable : n'autoriser que les plages Cloudflare sur ces serveurs.",
+        "severity": "Medium",
+        "enabled": "[parameters('enableRules')]",
+        "query": "let cf4 = toscalar(ArtexCloudflareRanges | where Cidr !contains \":\" | summarize make_list(Cidr));\nlet cf6 = toscalar(ArtexCloudflareRanges | where Cidr contains \":\" | summarize make_list(Cidr));\nlet origines = union isfuzzy=true\n    (datatable(OriginIp:string)[]),\n    (_GetWatchlist(\"ArtexOrigines\") | project OriginIp = tostring(SearchKey))\n  | where isnotempty(OriginIp)\n  | distinct OriginIp;\nArtexFortiGate\n| where DstPort in (80, 443, 8080, 8443)\n| where DstIp in (origines)\n| where Action !in~ (\"deny\", \"blocked\", \"block\", \"drop\", \"dropped\", \"ip-conn\")\n| where isnotempty(SrcIp) and not(coalesce(ipv4_is_private(SrcIp), false))\n| where not(coalesce(ipv4_is_in_any_range(SrcIp, cf4), false) or coalesce(ipv6_is_in_any_range(SrcIp, cf6), false))\n| where SrcIp !in (ArtexAllowlist)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Sessions = count(),\n    Origins = make_set(DstIp, 10), Ports = make_set(DstPort, 5), Devices = make_set(Device, 5)\n    by SrcIp\n",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT5H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Reconnaissance",
+          "InitialAccess"
+        ],
+        "techniques": [
+          "T1595",
+          "T1190"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SrcIp"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "Sessions": "Sessions"
+        },
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Acces direct a l'origine sans Cloudflare depuis {{SrcIp}}"
+        },
+        "incidentConfiguration": {
+          "createIncident": "[parameters('createIncidents')]",
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "IP"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000016')]",
+      "kind": "Scheduled",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
+      ],
+      "properties": {
+        "displayName": "ARTEX - IP d'attaque web qui tente ensuite de s'authentifier (Entra ID, AD, MDE)",
+        "description": "ARTEX embarque hydra, ncrack et impacket : apres la phase web, il teste des identifiants. Cette regle\nprend les IP qui ont envoye des outils ou des charges ARTEX dans les 24 dernieres heures\n(ArtexWebRequests) et cherche leurs tentatives de connexion dans SigninLogs,\nAADNonInteractiveUserSignInLogs, SecurityEvent (4624/4625), IdentityLogonEvents et DeviceLogonEvents.\nUne connexion REUSSIE depuis une telle IP est a traiter comme une compromission de compte.",
+        "severity": "High",
+        "enabled": "[parameters('enableRules')]",
+        "query": "let suspects = ArtexWebRequests\n  | where Direction != \"sortant\"\n  | where UserAgent matches regex @\"(?i)ARTEX-Assessment/|sqlmap/|Fuzz Faster U Fool|Nmap Scripting Engine|\\(Hydra\\)|nuclei|dalfox\"\n      or Target matches regex @\"(?i)(\\.\\./){3,}|/etc/passwd|php://(filter|input)|sess_[a-z0-9,-]{6,}|union(\\s|\\+)+(all(\\s|\\+)+)?select|sleep\\(\\s*\\d+\\s*\\)\"\n  | where SrcIp !in (ArtexAllowlist)\n  | distinct SrcIp;\nunion isfuzzy=true\n  (datatable(TimeGenerated:datetime, SrcIp:string, Account:string, Success:bool, Target:string, LogSource:string)[]),\n  (SigninLogs\n  | where IPAddress in (suspects)\n  | project TimeGenerated, SrcIp = IPAddress, Account = UserPrincipalName, Success = ResultType == \"0\",\n      Target = AppDisplayName, LogSource = \"SigninLogs\"),\n  (AADNonInteractiveUserSignInLogs\n  | where IPAddress in (suspects)\n  | project TimeGenerated, SrcIp = IPAddress, Account = UserPrincipalName, Success = ResultType == \"0\",\n      Target = AppDisplayName, LogSource = \"AADNonInteractive\"),\n  (SecurityEvent\n  | where EventID in (4624, 4625)\n  | where IpAddress in (suspects)\n  | project TimeGenerated, SrcIp = IpAddress, Account = TargetUserName, Success = EventID == 4624,\n      Target = Computer, LogSource = \"SecurityEvent\"),\n  (IdentityLogonEvents\n  | where IPAddress in (suspects)\n  | project TimeGenerated, SrcIp = IPAddress, Account = AccountUpn, Success = ActionType == \"LogonSuccess\",\n      Target = DestinationDeviceName, LogSource = \"MDI\"),\n  (DeviceLogonEvents\n  | where RemoteIP in (suspects)\n  | project TimeGenerated, SrcIp = RemoteIP, Account = AccountName, Success = ActionType == \"LogonSuccess\",\n      Target = DeviceName, LogSource = \"MDE\")\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Attempts = count(),\n    Failures = countif(not(Success)), Successes = countif(Success), Accounts = make_set(Account, 20),\n    Targets = make_set(Target, 10), LogSources = make_set(LogSource, 5)\n    by SrcIp\n| extend Verdict = iff(Successes > 0, \"Connexion REUSSIE depuis une IP d'attaque web\", \"Tentatives d'authentification\")\n",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "P1D",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT5H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "CredentialAccess",
+          "InitialAccess"
+        ],
+        "techniques": [
+          "T1110",
+          "T1078"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SrcIp"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "Failures": "Failures",
+          "Successes": "Successes"
+        },
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "{{Verdict}} : {{SrcIp}}"
+        },
+        "incidentConfiguration": {
+          "createIncident": "[parameters('createIncidents')]",
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "IP"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', '6a1e0c0d-a7e5-4b1e-9001-000000000017')]",
+      "kind": "Scheduled",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
+      ],
+      "properties": {
+        "displayName": "ARTEX - Execution a distance facon impacket (wmiexec, smbexec, dcomexec)",
+        "description": "impacket fait partie de l'image ARTEX. Ses modules d'execution laissent une signature tres stable :\n\"cmd.exe /Q /c <commande> 1> \\\\127.0.0.1\\ADMIN$\\__<horodatage> 2>&1\" (wmiexec, dcomexec) ou un\nservice temporaire qui ecrit dans \\\\%COMPUTERNAME%\\C$\\__output (smbexec).\nSources : DeviceProcessEvents (MDE), SecurityEvent 4688 et 4697, Event 7045 (journal Systeme).",
+        "severity": "High",
+        "enabled": "[parameters('enableRules')]",
+        "query": "let impacket = @\"(?i)cmd(\\.exe)?\\s+/Q\\s+/c\\s+.*\\\\\\\\127\\.0\\.0\\.1\\\\(ADMIN|C)\\$\\\\__\\d|\\\\\\\\127\\.0\\.0\\.1\\\\(ADMIN|C)\\$\\\\__output|\\\\\\\\%COMPUTERNAME%\\\\C\\$\\\\__output\";\nunion isfuzzy=true\n  (datatable(TimeGenerated:datetime, HostName:string, AccountName:string, ParentProcess:string, CommandLine:string, LogSource:string)[]),\n  (DeviceProcessEvents\n  | where ProcessCommandLine contains \"127.0.0.1\" or ProcessCommandLine contains \"__output\"\n  | where ProcessCommandLine matches regex impacket\n  | project TimeGenerated, HostName = DeviceName, AccountName, ParentProcess = InitiatingProcessFileName,\n      CommandLine = ProcessCommandLine, LogSource = \"MDE\"),\n  (SecurityEvent\n  | where EventID == 4688\n  | where CommandLine contains \"127.0.0.1\" or CommandLine contains \"__output\"\n  | where CommandLine matches regex impacket\n  | project TimeGenerated, HostName = Computer, AccountName = SubjectUserName, ParentProcess = ParentProcessName,\n      CommandLine, LogSource = \"SecurityEvent 4688\"),\n  (SecurityEvent\n  | where EventID == 4697\n  | extend Svc = tostring(column_ifexists(\"ServiceFileName\", \"\"))\n  | where Svc contains \"__output\"\n  | project TimeGenerated, HostName = Computer, AccountName = SubjectUserName, ParentProcess = \"services.exe\",\n      CommandLine = Svc, LogSource = \"SecurityEvent 4697\"),\n  (Event\n  | where EventLog == \"System\" and EventID == 7045\n  | where RenderedDescription contains \"__output\" or tostring(EventData) contains \"__output\"\n  | project TimeGenerated, HostName = Computer, AccountName = UserName, ParentProcess = \"services.exe\",\n      CommandLine = coalesce(RenderedDescription, tostring(EventData)), LogSource = \"Event 7045\")\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Executions = count(),\n    CommandLines = make_set(CommandLine, 10), Accounts = make_set(AccountName, 5), Parents = make_set(ParentProcess, 5)\n    by HostName, LogSource\n",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT5H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "LateralMovement",
+          "Execution"
+        ],
+        "techniques": [
+          "T1021",
+          "T1047"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "HostName"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "Executions": "Executions"
+        },
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Execution a distance facon impacket sur {{HostName}}"
+        },
+        "incidentConfiguration": {
+          "createIncident": "[parameters('createIncidents')]",
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Host"
+            ]
+          }
+        }
+      }
+    },
+    {
       "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
       "apiVersion": "2020-08-01",
       "name": "[concat(parameters('workspace'), '/artex-hunt-artex-instance-ports')]",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "category": "Hunting Queries",
         "displayName": "ARTEX - Service a l'ecoute sur 8787 (UI/API) ou 8788 (proxy MITM)",
-        "query": "// Titre : ARTEX - Service a l'ecoute sur 8787 (UI/API) ou 8788 (proxy MITM)\n// Tactique : ResourceDevelopment (T1588)\n// Ports par defaut d'une instance ARTEX. A croiser avec la regle \"Instance ARTEX lancee sur un hote\".\nunion isfuzzy=true\n    (DeviceNetworkEvents\n    | where TimeGenerated > ago(7d)\n    | where (ActionType == \"ListeningConnectionCreated\" and LocalPort in (8787, 8788))\n        or (ActionType in (\"ConnectionSuccess\", \"InboundConnectionAccepted\") and RemotePort in (8787, 8788))\n    | project TimeGenerated, HostName = DeviceName, ActionType, LocalIP, LocalPort, RemoteIP, RemotePort,\n        Process = InitiatingProcessFileName, CommandLine = InitiatingProcessCommandLine),\n    (CommonSecurityLog\n    | where TimeGenerated > ago(7d)\n    | where DestinationPort in (8787, 8788)\n    | project TimeGenerated, HostName = DestinationHostName, ActionType = DeviceAction, LocalIP = DestinationIP,\n        LocalPort = DestinationPort, RemoteIP = SourceIP, RemotePort = SourcePort, Process = \"\", CommandLine = \"\")\n| summarize FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Events = count(),\n    Peers = make_set(RemoteIP, 20), Processes = make_set(Process, 5)\n    by HostName, LocalIP, LocalPort\n| order by Events desc\n",
+        "query": "// Titre : ARTEX - Service a l'ecoute sur 8787 (UI/API) ou 8788 (proxy MITM)\n// Tactique : ResourceDevelopment (T1588)\n// Ports par defaut d'une instance ARTEX. A croiser avec la regle \"Instance ARTEX lancee sur un hote\".\nunion isfuzzy=true\n    (DeviceNetworkEvents\n    | where TimeGenerated > ago(7d)\n    | where (ActionType == \"ListeningConnectionCreated\" and LocalPort in (8787, 8788))\n        or (ActionType in (\"ConnectionSuccess\", \"InboundConnectionAccepted\") and RemotePort in (8787, 8788))\n    | project TimeGenerated, HostName = DeviceName, ActionType, LocalIP, LocalPort, RemoteIP, RemotePort,\n        Process = InitiatingProcessFileName, CommandLine = InitiatingProcessCommandLine),\n    (CommonSecurityLog\n    | where TimeGenerated > ago(7d)\n    | where DestinationPort in (8787, 8788)\n    | project TimeGenerated, HostName = DestinationHostName, ActionType = DeviceAction, LocalIP = DestinationIP,\n        LocalPort = DestinationPort, RemoteIP = SourceIP, RemotePort = SourcePort, Process = \"\", CommandLine = \"\"),\n    // FortiGate en table personnalisee (la version CEF est deja lue juste au-dessus)\n    (ArtexFortiGate\n    | where LogSource == \"FORTIGATE_CL\"\n    | where TimeGenerated > ago(7d)\n    | where DstPort in (8787, 8788)\n    | project TimeGenerated, HostName = \"\", ActionType = Action, LocalIP = DstIp, LocalPort = DstPort,\n        RemoteIP = SrcIp, RemotePort = int(null), Process = \"\", CommandLine = \"\")\n| summarize FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Events = count(),\n    Peers = make_set(RemoteIP, 20), Processes = make_set(Process, 5)\n    by HostName, LocalIP, LocalPort\n| order by Events desc\n",
         "version": 2,
         "tags": [
           {
@@ -815,8 +1249,10 @@
       "apiVersion": "2020-08-01",
       "name": "[concat(parameters('workspace'), '/artex-hunt-artex-ip-timeline')]",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "category": "Hunting Queries",
@@ -842,10 +1278,43 @@
     {
       "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
       "apiVersion": "2020-08-01",
+      "name": "[concat(parameters('workspace'), '/artex-hunt-artex-port-scan')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
+      ],
+      "properties": {
+        "category": "Hunting Queries",
+        "displayName": "ARTEX - Balayage de ports vu par le FortiGate (phase nmap)",
+        "query": "// Titre : ARTEX - Balayage de ports vu par le FortiGate (phase nmap)\n// Tactique : Reconnaissance (T1595, T1046)\n// ARTEX lance nmap (profils quiet/balanced/aggressive = -T2/-T3/-T4). Cherche, par tranche de 10 min,\n// une source qui touche beaucoup de ports ou d'hotes distincts, majoritairement refuses. Fonctionne\n// avec FORTIGATE_CL et le FortiGate en CEF. Une source interne en tete de liste = instance ARTEX\n// (ou scanner) dans votre reseau : croiser avec la regle 08.\nlet periode = 1d;\nlet seuilPorts = 50;\nlet seuilHotes = 50;\nArtexFortiGate\n| where TimeGenerated > ago(periode)\n| where isnotempty(SrcIp) and isnotempty(DstIp)\n| where SrcIp !in (ArtexAllowlist)\n| summarize Sessions = count(), Denied = countif(Action in~ (\"deny\", \"blocked\", \"block\", \"drop\", \"dropped\")),\n    Ports = dcount(DstPort), Hosts = dcount(DstIp), SamplePorts = make_set(DstPort, 30)\n    by SrcIp, Window = bin(TimeGenerated, 10m)\n| where Ports >= seuilPorts or Hosts >= seuilHotes\n| summarize FirstSeen = min(Window), LastSeen = max(Window) + 10m, Windows = count(), MaxPorts = max(Ports),\n    MaxHosts = max(Hosts), Sessions = sum(Sessions), Denied = sum(Denied), SamplePorts = take_any(SamplePorts)\n    by SrcIp\n| extend Internal = coalesce(ipv4_is_private(SrcIp), false), DeniedRatio = round(todouble(Denied) / Sessions, 2)\n| order by Internal desc, MaxPorts desc\n",
+        "version": 2,
+        "tags": [
+          {
+            "name": "description",
+            "value": "ARTEX lance nmap (profils quiet/balanced/aggressive = -T2/-T3/-T4). Cherche, par tranche de 10 min, une source qui touche beaucoup de ports ou d'hotes distincts, majoritairement refuses. Fonctionne avec FORTIGATE_CL et le FortiGate en CEF. Une source interne en tete de liste = instance ARTEX (ou scanner) dans votre reseau : croiser avec la regle 08."
+          },
+          {
+            "name": "tactics",
+            "value": "Reconnaissance"
+          },
+          {
+            "name": "techniques",
+            "value": "T1595,T1046"
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
+      "apiVersion": "2020-08-01",
       "name": "[concat(parameters('workspace'), '/artex-hunt-artex-slow-scan')]",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "category": "Hunting Queries",
@@ -873,8 +1342,10 @@
       "apiVersion": "2020-08-01",
       "name": "[concat(parameters('workspace'), '/artex-hunt-artex-successful-exploitation')]",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "category": "Hunting Queries",
@@ -898,6 +1369,37 @@
       }
     },
     {
+      "type": "Microsoft.OperationalInsights/workspaces/savedSearches",
+      "apiVersion": "2020-08-01",
+      "name": "[concat(parameters('workspace'), '/artex-hunt-artex-threat-intel-match')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
+      ],
+      "properties": {
+        "category": "Hunting Queries",
+        "displayName": "ARTEX - IP d'attaque web connues de la Threat Intelligence",
+        "query": "// Titre : ARTEX - IP d'attaque web connues de la Threat Intelligence\n// Tactique : Reconnaissance (T1595)\n// Croise les IP qui ont envoye des outils ou charges ARTEX (7 jours) avec ThreatIntelIndicators\n// (nouveau schema STIX). Une IP deja connue des flux TI = infrastructure d'attaque reutilisee ;\n// une IP inconnue = candidate a ajouter a vos indicateurs (playbook, section 5).\nlet periode = 7d;\nlet attaquants = ArtexWebRequests\n    | where TimeGenerated > ago(periode)\n    | where Direction != \"sortant\"\n    | where UserAgent matches regex @\"(?i)ARTEX-Assessment/|sqlmap/|Fuzz Faster U Fool|Nmap Scripting Engine|\\(Hydra\\)|nuclei|dalfox\"\n        or Target matches regex @\"(?i)(\\.\\./){3,}|/etc/passwd|php://(filter|input)|sess_[a-z0-9,-]{6,}|union(\\s|\\+)+(all(\\s|\\+)+)?select\"\n    | summarize Requests = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated),\n        Hosts = make_set(Host, 10), LogSources = make_set(LogSource, 5)\n        by SrcIp;\nlet ti = ThreatIntelIndicators\n    | where IsActive == true and coalesce(Revoked, false) == false\n    | where ObservableKey in (\"ipv4-addr:value\", \"ipv6-addr:value\", \"network-traffic:src_ref.value\")\n    | summarize arg_max(Modified, Confidence, Pattern, Id) by SrcIp = ObservableValue;\nattaquants\n| join kind=leftouter ti on SrcIp\n| extend KnownInTI = isnotempty(Id)\n| project SrcIp, KnownInTI, Confidence, Pattern, Requests, FirstSeen, LastSeen, Hosts, LogSources\n| order by KnownInTI desc, Requests desc\n",
+        "version": 2,
+        "tags": [
+          {
+            "name": "description",
+            "value": "Croise les IP qui ont envoye des outils ou charges ARTEX (7 jours) avec ThreatIntelIndicators (nouveau schema STIX). Une IP deja connue des flux TI = infrastructure d'attaque reutilisee ; une IP inconnue = candidate a ajouter a vos indicateurs (playbook, section 5)."
+          },
+          {
+            "name": "tactics",
+            "value": "Reconnaissance"
+          },
+          {
+            "name": "techniques",
+            "value": "T1595"
+          }
+        ]
+      }
+    },
+    {
       "condition": "[parameters('deployWorkbook')]",
       "type": "Microsoft.Insights/workbooks",
       "apiVersion": "2022-04-01",
@@ -905,8 +1407,10 @@
       "location": "[resourceGroup().location]",
       "kind": "shared",
       "dependsOn": [
-        "[variables('fnWeb')]",
-        "[variables('fnAllow')]"
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexAllowlist')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexCloudflareRanges')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexFortiGate')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/savedSearches', parameters('workspace'), 'ArtexWebRequests')]"
       ],
       "properties": {
         "displayName": "ARTEX - Vue d'ensemble",

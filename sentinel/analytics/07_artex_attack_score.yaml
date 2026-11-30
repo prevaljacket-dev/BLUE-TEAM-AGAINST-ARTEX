@@ -26,6 +26,7 @@ relevantTechniques:
 query: |
   let seuilScore = 100;
   let web = ArtexWebRequests
+    | where Direction != "sortant"
     | where isnotempty(SrcIp)
     | where SrcIp !in (ArtexAllowlist);
   // Chaque signature vaut 1 si l'IP l'a touchee au moins une fois (poids compte une seule fois)

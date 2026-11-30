@@ -1,0 +1,23 @@
+// Titre : ARTEX - IP d'attaque web connues de la Threat Intelligence
+// Tactique : Reconnaissance (T1595)
+// Croise les IP qui ont envoye des outils ou charges ARTEX (7 jours) avec ThreatIntelIndicators
+// (nouveau schema STIX). Une IP deja connue des flux TI = infrastructure d'attaque reutilisee ;
+// une IP inconnue = candidate a ajouter a vos indicateurs (playbook, section 5).
+let periode = 7d;
+let attaquants = ArtexWebRequests
+    | where TimeGenerated > ago(periode)
+    | where Direction != "sortant"
+    | where UserAgent matches regex @"(?i)ARTEX-Assessment/|sqlmap/|Fuzz Faster U Fool|Nmap Scripting Engine|\(Hydra\)|nuclei|dalfox"
+        or Target matches regex @"(?i)(\.\./){3,}|/etc/passwd|php://(filter|input)|sess_[a-z0-9,-]{6,}|union(\s|\+)+(all(\s|\+)+)?select"
+    | summarize Requests = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated),
+        Hosts = make_set(Host, 10), LogSources = make_set(LogSource, 5)
+        by SrcIp;
+let ti = ThreatIntelIndicators
+    | where IsActive == true and coalesce(Revoked, false) == false
+    | where ObservableKey in ("ipv4-addr:value", "ipv6-addr:value", "network-traffic:src_ref.value")
+    | summarize arg_max(Modified, Confidence, Pattern, Id) by SrcIp = ObservableValue;
+attaquants
+| join kind=leftouter ti on SrcIp
+| extend KnownInTI = isnotempty(Id)
+| project SrcIp, KnownInTI, Confidence, Pattern, Requests, FirstSeen, LastSeen, Hosts, LogSources
+| order by KnownInTI desc, Requests desc

@@ -3,10 +3,19 @@
 // Chaque source absente de votre espace de travail est ignoree (union isfuzzy=true).
 // Pour ajouter une source (table personnalisee nginx_CL, etc.), ajoutez une branche qui produit
 // les memes colonnes que la datatable ci-dessous.
+// Colonnes ajoutees a la fin : Url, Target (URL brute + decodee) et Direction :
+//   "entrant" (client externe, ou source sans IP de destination connue), "interne" (prive -> prive),
+//   "sortant" (poste interne -> Internet : navigation filtree par le pare-feu). Les regles d'attaque
+//   web ignorent "sortant" pour ne pas alerter sur la navigation des utilisateurs.
+// Requetes dont la source est Cloudflare, vues par le pare-feu : ignorees (deja dans Cloudflare_CL
+// avec la vraie IP du client, sinon toutes les alertes viseraient une IP Cloudflare).
+let _cf = ArtexCloudflareRanges;
+let _cf4 = toscalar(_cf | where Cidr !contains ":" | summarize make_list(Cidr));
+let _cf6 = toscalar(_cf | where Cidr contains ":" | summarize make_list(Cidr));
 union isfuzzy=true
     // Schema de reference : garantit que la fonction marche meme sans aucune source.
     (datatable(TimeGenerated:datetime, SrcIp:string, Method:string, Host:string, UrlPath:string,
-               UrlQuery:string, UserAgent:string, Status:int, Computer:string, LogSource:string)[]),
+               UrlQuery:string, UserAgent:string, Status:int, DstIp:string, Computer:string, LogSource:string)[]),
     // IIS (agent AMA / MMA)
     (W3CIISLog
     | project TimeGenerated,
@@ -17,6 +26,7 @@ union isfuzzy=true
         UrlQuery = iff(csUriQuery == "-", "", csUriQuery),
         UserAgent = replace_string(csUserAgent, "+", " "),
         Status = toint(scStatus),
+        DstIp = tostring(column_ifexists("sIP", "")),
         Computer,
         LogSource = "IIS"),
     // Application Gateway / WAF v2 (mode AzureDiagnostics)
@@ -31,6 +41,7 @@ union isfuzzy=true
         UrlQuery = extract(@"\?(.*)$", 1, _uri),
         UserAgent = tostring(column_ifexists("userAgent_s", "")),
         Status = toint(column_ifexists("httpStatus_d", real(null))),
+        DstIp = "",
         Computer = Resource,
         LogSource = "AppGateway"),
     // Application Gateway (tables specifiques a la ressource)
@@ -43,6 +54,7 @@ union isfuzzy=true
         UrlQuery = coalesce(RequestQuery, extract(@"\?(.*)$", 1, RequestUri)),
         UserAgent,
         Status = toint(HttpStatus),
+        DstIp = "",
         Computer = _ResourceId,
         LogSource = "AppGateway"),
     // Azure Front Door (classique / Standard / Premium, mode AzureDiagnostics)
@@ -57,11 +69,13 @@ union isfuzzy=true
         UrlQuery = extract(@"\?(.*)$", 1, _uri),
         UserAgent = tostring(column_ifexists("userAgent_s", "")),
         Status = toint(column_ifexists("httpStatusCode_s", "")),
+        DstIp = "",
         Computer = Resource,
         LogSource = "FrontDoor"),
     // Pare-feu / WAF / proxy tiers en CEF (Fortinet, Palo Alto, F5, Imperva, Barracuda, Zscaler...)
     (CommonSecurityLog
     | where isnotempty(RequestURL)
+    | where not(coalesce(ipv4_is_in_any_range(SourceIP, _cf4), false) or coalesce(ipv6_is_in_any_range(SourceIP, _cf6), false))
     | project TimeGenerated,
         SrcIp = SourceIP,
         Method = RequestMethod,
@@ -70,6 +84,7 @@ union isfuzzy=true
         UrlQuery = extract(@"\?(.*)$", 1, RequestURL),
         UserAgent = RequestClientApplication,
         Status = toint(extract(@"(?i)(?:^|;)\s*(?:status|httpStatus|responseCode)=(\d{3})", 1, AdditionalExtensions)),
+        DstIp = DestinationIP,
         Computer,
         LogSource = strcat("CEF:", DeviceVendor, " ", DeviceProduct)),
     // Nginx / Apache envoyes en Syslog (format "combined")
@@ -86,8 +101,42 @@ union isfuzzy=true
         UrlQuery = extract(@"\?(.*)$", 1, _uri),
         UserAgent = tostring(_m[0][4]),
         Status = toint(_m[0][3]),
+        DstIp = "",
         Computer,
-        LogSource = "Syslog")
+        LogSource = "Syslog"),
+    // Cloudflare (Logpush "HTTP requests" -> Cloudflare_CL). Colonnes avec suffixe (_s, _d) pour le
+    // connecteur Azure Functions, sans suffixe pour CloudflareV2_CL / connecteur CCF : les deux sont lus.
+    (union isfuzzy=true
+        (datatable(TimeGenerated:datetime)[]), Cloudflare_CL, CloudflareV2_CL
+    | extend _uri = coalesce(tostring(column_ifexists("ClientRequestURI_s", "")), tostring(column_ifexists("ClientRequestURI", "")),
+        tostring(column_ifexists("ClientRequestPath_s", "")), tostring(column_ifexists("ClientRequestPath", "")))
+    | where isnotempty(_uri)
+    | project TimeGenerated,
+        SrcIp = coalesce(tostring(column_ifexists("ClientIP_s", "")), tostring(column_ifexists("ClientIP", ""))),
+        Method = coalesce(tostring(column_ifexists("ClientRequestMethod_s", "")), tostring(column_ifexists("ClientRequestMethod", ""))),
+        Host = coalesce(tostring(column_ifexists("ClientRequestHost_s", "")), tostring(column_ifexists("ClientRequestHost", ""))),
+        UrlPath = tostring(split(_uri, "?")[0]),
+        UrlQuery = extract(@"\?(.*)$", 1, _uri),
+        UserAgent = coalesce(tostring(column_ifexists("ClientRequestUserAgent_s", "")), tostring(column_ifexists("ClientRequestUserAgent", ""))),
+        Status = toint(coalesce(tostring(column_ifexists("EdgeResponseStatus_d", "")), tostring(column_ifexists("EdgeResponseStatus", "")))),
+        DstIp = "",
+        Computer = coalesce(tostring(column_ifexists("ClientRequestHost_s", "")), tostring(column_ifexists("ClientRequestHost", ""))),
+        LogSource = "Cloudflare"),
+    // FortiGate en table personnalisee FORTIGATE_CL (voir la fonction ArtexFortiGate). La version CEF
+    // est deja couverte par la branche CommonSecurityLog ci-dessus.
+    (ArtexFortiGate
+    | where LogSource == "FORTIGATE_CL" and isnotempty(Url)
+    | where not(coalesce(ipv4_is_in_any_range(SrcIp, _cf4), false) or coalesce(ipv6_is_in_any_range(SrcIp, _cf6), false))
+    | extend _uri = extract(@"^(?:https?://[^/]+)?(.*)$", 1, Url)
+    | project TimeGenerated, SrcIp, Method = "",
+        Host = coalesce(Host, extract(@"^https?://([^/:]+)", 1, Url)),
+        UrlPath = tostring(split(_uri, "?")[0]),
+        UrlQuery = extract(@"\?(.*)$", 1, _uri),
+        UserAgent, Status = toint(int(null)), DstIp, Computer = Device, LogSource)
+| extend Direction = case(
+    isempty(DstIp) or not(coalesce(ipv4_is_private(SrcIp), false)), "entrant",
+    coalesce(ipv4_is_private(DstIp), false), "interne",
+    "sortant")
 | extend Url = iff(isempty(UrlQuery), UrlPath, strcat(UrlPath, "?", UrlQuery))
 // Target = URL brute + URL decodee : les regles cherchent les charges dans les deux formes
 | extend Target = strcat(Url, " ", url_decode(Url))

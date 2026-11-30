@@ -1,0 +1,63 @@
+id: 6a1e0c0d-a7e5-4b1e-9001-000000000015
+name: ARTEX - Acces direct a un serveur d'origine sans passer par Cloudflare
+description: |
+  Les modules de reconnaissance d'ARTEX (subfinder, bbot, httpx) retrouvent souvent l'IP reelle des
+  serveurs places derriere Cloudflare, puis attaquent l'origine directement : le WAF Cloudflare et
+  Cloudflare_CL ne voient alors plus rien. Cette regle cherche, dans les journaux FortiGate, des
+  sessions web acceptees vers une IP d'origine depuis une IP publique qui n'appartient pas a Cloudflare.
+  Prerequis : watchlist "ArtexOrigines" (colonne OriginIp, cle OriginIp) listant les IP publiques ET
+  privees (apres NAT) de vos serveurs publies derriere Cloudflare. Sans watchlist, la regle ne
+  renvoie rien. Correctif durable : n'autoriser que les plages Cloudflare sur ces serveurs.
+severity: Medium
+status: Available
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Reconnaissance
+  - InitialAccess
+relevantTechniques:
+  - T1595
+  - T1190
+query: |
+  let cf4 = toscalar(ArtexCloudflareRanges | where Cidr !contains ":" | summarize make_list(Cidr));
+  let cf6 = toscalar(ArtexCloudflareRanges | where Cidr contains ":" | summarize make_list(Cidr));
+  let origines = union isfuzzy=true
+      (datatable(OriginIp:string)[]),
+      (_GetWatchlist("ArtexOrigines") | project OriginIp = tostring(SearchKey))
+    | where isnotempty(OriginIp)
+    | distinct OriginIp;
+  ArtexFortiGate
+  | where DstPort in (80, 443, 8080, 8443)
+  | where DstIp in (origines)
+  | where Action !in~ ("deny", "blocked", "block", "drop", "dropped", "ip-conn")
+  | where isnotempty(SrcIp) and not(coalesce(ipv4_is_private(SrcIp), false))
+  | where not(coalesce(ipv4_is_in_any_range(SrcIp, cf4), false) or coalesce(ipv6_is_in_any_range(SrcIp, cf6), false))
+  | where SrcIp !in (ArtexAllowlist)
+  | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Sessions = count(),
+      Origins = make_set(DstIp, 10), Ports = make_set(DstPort, 5), Devices = make_set(Device, 5)
+      by SrcIp
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: SrcIp
+customDetails:
+  Sessions: Sessions
+alertDetailsOverride:
+  alertDisplayNameFormat: "Acces direct a l'origine sans Cloudflare depuis {{SrcIp}}"
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 1d
+    matchingMethod: Selected
+    groupByEntities:
+      - IP
+eventGroupingSettings:
+  aggregationKind: AlertPerResult
+version: 1.0.0
+kind: Scheduled

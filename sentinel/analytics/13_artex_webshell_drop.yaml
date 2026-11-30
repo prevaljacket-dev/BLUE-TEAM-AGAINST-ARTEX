@@ -1,0 +1,56 @@
+id: 6a1e0c0d-a7e5-4b1e-9001-000000000013
+name: ARTEX - Script cree dans une racine web par le serveur web (depot de webshell)
+description: |
+  Un fichier .php/.phtml/.aspx/.jsp est cree ou modifie dans une racine web par le processus du
+  serveur web lui-meme. Apres une RCE (php2shell), ARTEX et ses outils deposent souvent un webshell
+  minimal pour verifier l'execution. Equivalent comportemental de la regle YARA
+  ARTEX_PHP_Webshell_Generic (Sentinel ne lit pas le contenu des fichiers : lancer YARA sur le
+  fichier signale). Source : Defender for Endpoint (DeviceFileEvents).
+  Faux positifs : mises a jour d'un CMS par lui-meme (WordPress, Drupal) ; completer "exclusionsChemins".
+severity: Medium
+status: Available
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Persistence
+relevantTechniques:
+  - T1505
+query: |
+  let webProc = @"(?i)^(w3wp\.exe|php-cgi(\.exe)?|php[\d.]*(\.exe)?|php-fpm[\d.]*|httpd(\.exe)?|apache2?|nginx(\.exe)?|lighttpd|tomcat\d*(\.exe)?)$";
+  let scripts = @"(?i)\.(php\d?|phtml|phar|aspx?|ashx|asmx|jspx?)$";
+  let racines = @"(?i)(/var/www/|/srv/(www|http)/|/usr/share/nginx/|/htdocs/|/public_html/|\\inetpub\\|\\wwwroot\\)";
+  let exclusionsChemins = dynamic(["/wp-content/upgrade/", "/wp-content/cache/"]);
+  DeviceFileEvents
+  | where ActionType in ("FileCreated", "FileModified", "FileRenamed")
+  | where FileName matches regex scripts
+  | where InitiatingProcessFileName matches regex webProc
+  | where FolderPath matches regex racines
+  | where not(FolderPath has_any (exclusionsChemins))
+  | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Files = dcount(FolderPath),
+      Paths = make_set(FolderPath, 20), Hashes = make_set(SHA256, 20), Accounts = make_set(InitiatingProcessAccountName, 5)
+      by HostName = DeviceName, WebProcess = InitiatingProcessFileName
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: HostName
+customDetails:
+  Files: Files
+alertDetailsOverride:
+  alertDisplayNameFormat: "Script depose par {{WebProcess}} dans une racine web sur {{HostName}}"
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 1d
+    matchingMethod: Selected
+    groupByEntities:
+      - Host
+eventGroupingSettings:
+  aggregationKind: AlertPerResult
+version: 1.0.0
+kind: Scheduled

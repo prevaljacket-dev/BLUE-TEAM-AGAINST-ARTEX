@@ -15,7 +15,7 @@
   <img alt="Suricata 7" src="https://img.shields.io/badge/Suricata-21%20r%C3%A8gles-EF3B2D">
   <img alt="Sigma" src="https://img.shields.io/badge/Sigma-6%20r%C3%A8gles-1F6FEB">
   <img alt="YARA" src="https://img.shields.io/badge/YARA-3%20r%C3%A8gles-6E40C9">
-  <img alt="Microsoft Sentinel" src="https://img.shields.io/badge/Sentinel-11%20analytiques-0078D4?logo=microsoftazure&logoColor=white">
+  <img alt="Microsoft Sentinel" src="https://img.shields.io/badge/Sentinel-17%20analytiques-0078D4?logo=microsoftazure&logoColor=white">
   <img alt="Strictement défensif" src="https://img.shields.io/badge/usage-100%25%20d%C3%A9fensif-2EA043">
 </p>
 
@@ -218,7 +218,7 @@ donc cohérente dans les autres. Détails : [`soar/docs/ARCHITECTURE.md`](soar/d
 | 🧬 **YARA** · [`rules/yara/artex.yar`](rules/yara/artex.yar) | 3 règles : sessions PHP piégées, webshells, binaire et configuration ARTEX. | yara-python |
 | 🧮 **Triage** · [`tools/artex_triage.py`](tools/artex_triage.py) | `logs` : score d'attaque par IP avec techniques MITRE ATT&CK. `host` : chasse aux IOC sur un serveur. Bibliothèque standard uniquement. | Journal d'exemple |
 | 📘 **Playbook** · [`playbook/PLAYBOOK.md`](playbook/PLAYBOOK.md) | Préparation, détection, confinement, éradication, retour d'expérience, cartographie ATT&CK. | — |
-| ☁️ **Microsoft Sentinel** · [`sentinel/`](sentinel/README.md) | 11 règles d'analyse KQL, 4 requêtes de chasse, un classeur, un modèle ARM déployable en une fois. | CI `sentinel.yml` |
+| ☁️ **Microsoft Sentinel** · [`sentinel/`](sentinel/README.md) | 17 règles d'analyse KQL, 6 requêtes de chasse, un classeur, un modèle ARM déployable en une fois. | CI `sentinel.yml` |
 | 🤖 **ARTEX SOAR** · [`soar/`](soar/README.md) | API, corrélation en incidents, playbooks YAML, connecteurs pare-feu / WAF / isolation / preuves / ticket / notification, tableau de bord, audit, Docker Compose. | CI `soar-tests.yml` (19 tests) |
 
 ### Ce que le kit reconnaît chez ARTEX

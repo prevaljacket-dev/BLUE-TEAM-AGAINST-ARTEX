@@ -1,0 +1,71 @@
+id: 6a1e0c0d-a7e5-4b1e-9001-000000000017
+name: ARTEX - Execution a distance facon impacket (wmiexec, smbexec, dcomexec)
+description: |
+  impacket fait partie de l'image ARTEX. Ses modules d'execution laissent une signature tres stable :
+  "cmd.exe /Q /c <commande> 1> \\127.0.0.1\ADMIN$\__<horodatage> 2>&1" (wmiexec, dcomexec) ou un
+  service temporaire qui ecrit dans \\%COMPUTERNAME%\C$\__output (smbexec).
+  Sources : DeviceProcessEvents (MDE), SecurityEvent 4688 et 4697, Event 7045 (journal Systeme).
+severity: High
+status: Available
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - LateralMovement
+  - Execution
+relevantTechniques:
+  - T1021
+  - T1047
+query: |
+  let impacket = @"(?i)cmd(\.exe)?\s+/Q\s+/c\s+.*\\\\127\.0\.0\.1\\(ADMIN|C)\$\\__\d|\\\\127\.0\.0\.1\\(ADMIN|C)\$\\__output|\\\\%COMPUTERNAME%\\C\$\\__output";
+  union isfuzzy=true
+    (datatable(TimeGenerated:datetime, HostName:string, AccountName:string, ParentProcess:string, CommandLine:string, LogSource:string)[]),
+    (DeviceProcessEvents
+    | where ProcessCommandLine contains "127.0.0.1" or ProcessCommandLine contains "__output"
+    | where ProcessCommandLine matches regex impacket
+    | project TimeGenerated, HostName = DeviceName, AccountName, ParentProcess = InitiatingProcessFileName,
+        CommandLine = ProcessCommandLine, LogSource = "MDE"),
+    (SecurityEvent
+    | where EventID == 4688
+    | where CommandLine contains "127.0.0.1" or CommandLine contains "__output"
+    | where CommandLine matches regex impacket
+    | project TimeGenerated, HostName = Computer, AccountName = SubjectUserName, ParentProcess = ParentProcessName,
+        CommandLine, LogSource = "SecurityEvent 4688"),
+    (SecurityEvent
+    | where EventID == 4697
+    | extend Svc = tostring(column_ifexists("ServiceFileName", ""))
+    | where Svc contains "__output"
+    | project TimeGenerated, HostName = Computer, AccountName = SubjectUserName, ParentProcess = "services.exe",
+        CommandLine = Svc, LogSource = "SecurityEvent 4697"),
+    (Event
+    | where EventLog == "System" and EventID == 7045
+    | where RenderedDescription contains "__output" or tostring(EventData) contains "__output"
+    | project TimeGenerated, HostName = Computer, AccountName = UserName, ParentProcess = "services.exe",
+        CommandLine = coalesce(RenderedDescription, tostring(EventData)), LogSource = "Event 7045")
+  | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Executions = count(),
+      CommandLines = make_set(CommandLine, 10), Accounts = make_set(AccountName, 5), Parents = make_set(ParentProcess, 5)
+      by HostName, LogSource
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: HostName
+customDetails:
+  Executions: Executions
+alertDetailsOverride:
+  alertDisplayNameFormat: "Execution a distance facon impacket sur {{HostName}}"
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 1d
+    matchingMethod: Selected
+    groupByEntities:
+      - Host
+eventGroupingSettings:
+  aggregationKind: AlertPerResult
+version: 1.0.0
+kind: Scheduled
